@@ -19,7 +19,7 @@
 \DeclareMathOperator{\clip}{clip}
 \title{PV and Battery Trading in MGP and MI Auctions\\Current Mathematical Model and Execution Workflow}
 \author{\texttt{bess\_pv\_trading} repository}
-\date{Implementation audited on 3 November 2026}
+\date{Implementation audited on 12 November 2026}
 \begin{document}
 \maketitle
 \begin{abstract}
@@ -27,8 +27,9 @@ This report documents the implemented decision and execution model for a
 photovoltaic plant with a shared point of interconnection and a hypothetical
 AC-coupled battery. It specifies the Italian day-ahead and three intraday
 auction timeline used by the code, the residual mixed-integer optimization,
-immutable auction commitments, battery degradation, interval-level feedback
-controller, optional real-time economic MPC, and ex-post imbalance settlement. It distinguishes the general
+immutable auction commitments, fixed-throughput and state-of-health battery
+degradation, interval-level feedback controller, optional real-time economic
+MPC, and ex-post imbalance settlement. It distinguishes the general
 scenario-tree interface from the deterministic actual-price oracle used in the
 historical studies. The report follows current source code and shared YAML
 defaults; it is not a market strategy validation or an investment valuation.
@@ -69,7 +70,10 @@ separately from the optimization objective.
 \path{src/optimization/mpc.py} & Common-control real-time MILP and budget-constrained imbalance-price oracle.\\
 \path{src/optimization/physical.py} & Shared AC battery equations, exclusive controls and degradation.\\
 \path{src/optimization/pv_envelope.py} & Conditional exact-delivery PV-envelope reduction and reconstruction of original member results.\\
-\path{src/optimization/degradation.py} & Throughput coefficient and segmented cycle-depth model.\\
+\path{src/optimization/degradation.py} & Degradation-mode parsing, legacy throughput and Xu state transitions.\\
+\path{src/optimization/linear_soh.py} & Linear calendar/internal-throughput SOH forecast, midnight capacity commit and wear valuation.\\
+\path{src/simulation/battery_health.py} & Carried health checkpoints, physical SOH execution, midnight protection and health reporting.\\
+\path{src/optimization/daily_cycle_limit.py} & Optional local-calendar-day AC-throughput/EFC budget.\\
 \path{src/optimization/validation.py} & Numerical validation independent of the solver constraint objects.\\
 \path{src/transaction_fees.py} & Pure-Python fee integration, dated tariffs and operator monthly state.\\
 \path{src/optimization/transaction_fees.py} & Flat-band LP costs and exact progressive ABS/PWL constraints.\\
@@ -181,6 +185,9 @@ $u_{n,t}$ & MW AC & PV curtailment.\\
 $i_{s,t}$ & MW AC & Uncurtailed PV injection into the common AC bus.\\
 $g_{s,t}$ & MW AC & Net grid exchange; positive is export, negative is import.\\
 $e_{s,t}$ & MWh & Internal battery energy at an interval boundary.\\
+$K_{s,t}$ & MWh & Available capacity used by a health-aware model at a boundary.\\
+$h_{s,t}$ & fraction & Committed SOH, with $K_{s,t}=E h_{s,t}$ in health-aware modes.\\
+$L^{\rm cal}_{s,t},L^{\rm cyc}_{s,t}$ & fraction & Cumulative calendar and cycling capacity-loss fractions.\\
 $q_{a,n,t}$ & MWh & Signed auction adjustment; positive sale, negative purchase.\\
 $Q_{s,t}$ & MWh & Final cumulative contracted delivery position.\\
 $\pi_{a,s,t}$ & EUR/MWh & Auction-price coefficient for interval $t$.\\
@@ -285,29 +292,25 @@ trained on 2025 data; pilot choice used a previously
 inspected 2026 report period, so it is retrospective rather than an
 as-known-at-the-time benchmark.
 \begin{center}\small
-\begin{tabular}{>{\raggedright\arraybackslash}p{0.07\textwidth}>{\raggedright\arraybackslash}p{0.19\textwidth}>{\raggedright\arraybackslash}p{0.20\textwidth}>{\raggedright\arraybackslash}p{0.43\textwidth}}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.07\textwidth}>{\raggedright\arraybackslash}p{0.39\textwidth}>{\raggedright\arraybackslash}p{0.43\textwidth}}
 \toprule
-Farm & Selected model & Timing channels & Bundle path\\
+Farm & Standard registry bundle & Current reviewed-study override\\
 \midrule
-1 & Direct TCN 02 & none & \path{models/pv/farm_1/pilot_2025_train/direct_tcn/}\\
-345 & Direct TCN 12 & none & \path{models/pv/farm_345/pilot_2025_train/direct_tcn/}\\
-901 & Direct TCN timing 05 & lead and cycle hour & \path{models/pv/farm_901/pilot_2025_train/direct_tcn/}\\
-910 & Direct TCN paired timing & lead and cycle hour & \path{models/pv/farm_910/pilot_2025_train/direct_tcn/}\\
+1 & \texttt{farm\_1\_direct\_tcn}; \path{models/pv/farm_1/pilot_2025_train/direct_tcn/} & \texttt{four\_cycle\_bigru\_extended\_037}; \path{models/pv/reviewed_four_cycle_2026_selected/farm_1/result.json}\\
+345 & \texttt{farm\_345\_direct\_tcn}; \path{models/pv/farm_345/pilot_2025_train/direct_tcn/} & \texttt{four\_cycle\_bigru\_core\_025}; \path{models/pv/reviewed_four_cycle_2026_selected/farm_345/result.json}\\
+901 & \texttt{farm\_901\_direct\_tcn\_timing}; \path{models/pv/farm_901/pilot_2025_train/direct_tcn/} & \texttt{four\_cycle\_tcn\_extended\_021}; \path{models/pv/reviewed_four_cycle_2026_selected/farm_901/result.json}\\
+910 & \texttt{farm\_910\_direct\_tcn\_timing}; \path{models/pv/farm_910/pilot_2025_train/direct_tcn/} & \texttt{four\_cycle\_tcn\_core\_029}; \path{models/pv/reviewed_four_cycle_2026_selected/farm_910/result.json}\\
 \bottomrule
 \end{tabular}\end{center}
-The table describes the shared registry, not an unconditional model selection.
-The current four-farm January and August deterministic/ensemble study overrides
-select the registry bundles for farms 1, 901 and 910. For farm 345 they explicitly
-select PVLib with the shared unfitted output/temperature defaults and a Genoa
-location proxy (44.4056 N, 8.9463 E); the proxy is not a verified site location.
-Other study configurations, including the earlier farm-1 PVLib scenario studies,
-may use the baseline instead. The shared replacement map points to each bundle's \texttt{manifest.json}; the
-continuous runner verifies its farm identity and checksums and preserves the
-trained feature preprocessing. The default model availability timestamp is
-27 October 2026 UTC. The January forecast-pilot configurations explicitly
-allow retrospective use. \path{experiment-continuous} consumes these bundles;
-the historical \path{experiment-gme-oracle} path currently uses its configured
-pvlib forecast. Model details and standalone inference instructions are in
+The table separates the default registry from the newer reviewed-HPO overrides.
+The standard configuration keeps replacement disabled and uses the registry
+bundles only when explicitly enabled. The current linear-SOH and matched
+2026 research configurations explicitly enable the reviewed artifacts,
+permit their retrospective availability timestamp of 9 November 2026, and
+verify farm identity, checksums and feature preprocessing. Other experiments
+may still select PVLib or the standard registry. The historical
+\path{experiment-gme-oracle} path uses its configured PV input independently.
+Model details and standalone inference instructions are in
 \path{models/pv/README.md}.
 
 \subsection{Optional frozen weather ensemble}
@@ -427,12 +430,16 @@ With $z_{n,t}\in\{0,1\}$ denoting charging mode,
 This excludes simultaneous charge and discharge, uses one symmetric AC rating,
 and introduces no separate battery-inverter power limit.
 
-SOC percentage parameters $s_{\min},s_{\max}$ define
+For a fixed-capacity mode, SOC percentage parameters $s_{\min},s_{\max}$ define
 \begin{equation}
  E^{\min}=E\frac{s_{\min}}{100},\qquad
  E^{\max}=E\frac{s_{\max}}{100},\qquad
  E^{\min}\le e_{s,t}\le E^{\max}.
 \end{equation}
+For \texttt{naumann\_lfp} and \texttt{linear\_soh}, the nominal bounds in this
+display are replaced by the health-scaled bounds in
+~\eqref{eq:linear-soh-energy-bounds} (with the corresponding Naumann capacity
+expression for the former); fixed-capacity modes retain the displayed bounds.
 For $\rho_t=(1-\sigma)^{\Delta_t}$, the transition is
 \begin{equation}\label{eq:soc}
  e_{s,t+1}=\rho_t e_{s,t}
@@ -454,15 +461,19 @@ If the terminal target is configured, also impose
 \begin{equation}\label{eq:terminal}
  e_{s,T}=e^{\rm target}.
 \end{equation}
-In the GME adapter, initial/terminal percentages are converted using nominal
-capacity. A \texttt{null} terminal SOC omits~\eqref{eq:terminal}. Prepared and
+In fixed-capacity and nominal-basis configurations, the GME adapter converts
+initial/terminal percentages using nominal capacity. In a health-aware
+configuration with an available-capacity basis, the corresponding target uses
+the committed/forecast capacity $K$ instead. A \texttt{null} terminal SOC omits
+~\eqref{eq:terminal}. Prepared and
 synthetic boundary-state contracts use explicitly named MWh values. Neither
 version adds a terminal energy salvage value to the objective.
 An independent optional lower target, configured by
 \path{state.terminal_soc_min_percent}, imposes
 \begin{equation}\label{eq:terminal-minimum}
- e_{s,T}\ge E\,s_{\mathrm{floor}}/100.
+ e_{s,T}\ge K_{s,T}\,s_{\mathrm{floor}}/100.
 \end{equation}
+For fixed-capacity modes $K_{s,T}=E$, so this reduces to the nominal form.
 Its shared default is \texttt{null}. When enabled it applies to every planning
 horizon end, including intermediate delivery days in continuous operation.
 A non-null final equality and this floor both apply on the final day. The
@@ -513,12 +524,15 @@ $\sum_{t\in h}(g_{s,t}\Delta_t-Q_{s,t})=0$. It is redundant with~\eqref{eq:exact
 and does not replace it in the disabled-imbalance mode.
 
 \subsection{Current objective and sunk cash flows}
-For throughput degradation with coefficient $c_{\rm thr}$ and an optional import
-fee $f$, the current residual objective is
+Let $D_s$ denote the selected model's incremental battery-wear valuation on
+scenario $s$. For fixed-throughput degradation,
+$D_s=c_{\rm thr}\sum_t(c_{s,t}+d_{s,t})\Delta_t$; the health-aware alternatives
+are defined in Section~\ref{sec:degradation}. With an optional import fee $f$,
+the current residual objective is
 \begin{equation}\label{eq:objective}
  \max J_k=\sum_{s\in\mathcal S_k}w_s\left[
  \sum_{a\in\mathcal A_k}\sum_{t\in\mathcal T_a}\pi_{a,s,t}q_{a,n_a(s),t}
- -c_{\rm thr}\sum_t(c_{s,t}+d_{s,t})\Delta_t
+ -D_s
  -f\sum_t\pos{-g_{s,t}}\Delta_t-C^{\rm trading}_s\right].
 \end{equation}
 The implementation uses an exact import-power linearization with a direction
@@ -641,6 +655,7 @@ feedback and protection enforce the actual SOC and power bounds. If IDA3 is the
 first participating auction, zero-position feedback continues until noon.
 
 \section{Battery degradation models}
+\label{sec:degradation}
 
 \subsection{Current AC throughput approximation}
 For one trajectory,
@@ -668,6 +683,109 @@ conversion, and an illustrative reference cycle life. Those are study inputs
 with source metadata, not an estimate of a specific installed BESS cost.
 The resolved $R$ and $c_{\rm thr}$ are saved. The cost is financial wear; it does
 not reduce $E$, $\overline P$, or efficiencies as the simulation proceeds.
+
+\subsection{Linear calendar and internal-throughput SOH}
+\label{sec:linear-soh}
+The new opt-in \texttt{linear\_soh} mode adds a deliberately simple physical
+capacity state to chronological planning. It is not a fitted model of the
+simulated farms. Let $\ell_{\rm cal}$ be the configured calendar loss per year,
+$N$ the reference cycle life, $d_{\rm ref}$ the reference depth of discharge,
+$\ell_{\rm cyc}^{\rm ref}$ the allocated capacity loss at that life, and $Y$
+the configured seconds per calendar year. For an interval with duration
+$\Delta_t$, define efficiency-adjusted internal throughput
+\begin{equation}
+ x^{\rm int}_{s,t}=\Delta_t\left(\eta_c c_{s,t}+
+                         \frac{d_{s,t}}{\eta_d}\right).
+\end{equation}
+The incremental loss fractions are
+\begin{align}
+ \Delta L^{\rm cal}_{s,t}
+   &=\ell_{\rm cal}\frac{3600\Delta_t}{Y},\\
+ \Delta L^{\rm cyc}_{s,t}
+   &=\kappa_{\rm cyc}x^{\rm int}_{s,t},
+ &\kappa_{\rm cyc}
+   &=\frac{\ell_{\rm cyc}^{\rm ref}}
+           {2N d_{\rm ref}E}.
+\end{align}
+Thus one reference full EFC contains $2d_{\rm ref}E$ internal charge-plus-
+discharge MWh. The cumulative losses are updated every interval:
+\begin{equation}
+ L^{\rm cal}_{s,t+1}=L^{\rm cal}_{s,t}+\Delta L^{\rm cal}_{s,t},\qquad
+ L^{\rm cyc}_{s,t+1}=L^{\rm cyc}_{s,t}+\Delta L^{\rm cyc}_{s,t}.
+\end{equation}
+
+The optimizer distinguishes accumulated exposure from capacity that is
+currently committed for operation. At the start of a residual horizon,
+$K_{s,0}=E h_{s,0}$, where $h_{s,0}$ is the carried SOH. At each interval end,
+\begin{equation}
+ K_{s,t+1}=\begin{cases}
+ E\left(1-L^{\rm cal}_{s,t+1}-L^{\rm cyc}_{s,t+1}\right),
+   &\text{if the end is local midnight in the SOH timezone},\\
+ K_{s,t},&\text{otherwise}.
+ \end{cases}
+ \label{eq:linear-soh-capacity}
+\end{equation}
+The energy bounds are then scaled from the nominal bounds:
+\begin{equation}
+ E^{\min}\frac{K_{s,t}}{E}\le e_{s,t}\le
+ E^{\max}\frac{K_{s,t}}{E}.
+ \label{eq:linear-soh-energy-bounds}
+\end{equation}
+This is linear because the battery controls determine the loss increments and
+the midnight updates are affine. All members of a shared-control scenario tree
+use their own forecast capacity expression, while controls remain owned by the
+information tree.
+
+The same loss state supplies the noncash wear term. If $R$ is the configured
+total replacement cost and $h_{\rm EOL}$ is the reporting threshold, define
+\begin{equation}
+ W=\frac{R}{1-h_{\rm EOL}},\qquad
+ D^{\rm lin}_s=W\left[(L^{\rm cal}_{s,T}+L^{\rm cyc}_{s,T})
+       -(L^{\rm cal}_{s,0}+L^{\rm cyc}_{s,0})\right].
+ \label{eq:linear-soh-wear}
+\end{equation}
+Calendar and cycling loss are therefore valued once; the physical health state
+is not a second cash payment. The fixed-capacity comparator
+\texttt{linear\_soh\_fixed} uses the same internal-throughput cycling
+coefficient and $W$, but applies no calendar loss and no capacity update. It is
+used to separate the economic effect of the cycling proxy from the operational
+effect of capacity fade.
+
+Execution advances the loss counters over elapsed real seconds and commits the
+new SOH only at a real local midnight. A forecast-error command that would leave
+energy above the newly faded capacity is projected back to a feasible command;
+the adjustment is recorded and can create imbalance against a fixed commitment.
+The carried checkpoint includes calendar loss, cycle loss, committed SOH, active
+local day and a calibration identity. A used battery cannot have its health
+history inferred from aggregate throughput alone. The mode requires positive
+nominal capacity and zero self-discharge, rejects intervals that cross local
+midnight, and stops continuous operation at the committed EOL threshold; there
+is no automatic replacement or augmentation.
+
+The initial research calibration is documented in
+\path{docs/linear_soh_calibration.md}: 1\% calendar loss per year, 6,000
+reference full EFC, 17\% allocated cycling loss at 100\% reference DoD, 80\%
+EOL SOH, and Europe/Rome midnight commits. These are provisional illustrative
+assumptions, not a farm-specific warranty or measured lifetime result.
+
+\subsection{Optional daily AC-throughput cycle budget}
+The optional \texttt{battery.daily\_cycle\_limit\_efc} is an operating proxy,
+separate from the physical SOH loss above. For each Europe/Rome calendar day,
+let $K_d$ be that day's committed available capacity (or $E$ in a fixed-
+capacity baseline). The controller limits AC charge-plus-discharge energy by
+\begin{equation}
+ \sum_{t\in d}(c_t+d_t)\Delta_t
+ \le 2K_d\,L_d,
+ \qquad
+ \mathrm{EFC}_d=\frac{\sum_{t\in d}(c_t+d_t)\Delta_t}{2K_d},
+ \label{eq:daily-cycle-limit}
+\end{equation}
+where $L_d$ is the configured EFC limit. The current study uses $L_d=2$.
+The first residual day uses the remaining carried budget; future health-aware
+days use their forecast midnight capacity. DST days are grouped by elapsed
+local-calendar time, not a rolling 24-hour window. The physical controller
+enforces the remaining budget after PV feedback and protection, and reports any
+resulting command adjustment.
 
 \subsection{Optional segmented depth-dependent aging}
 The optional \texttt{xu\_segmented} mode follows the configured segmented
@@ -755,6 +873,11 @@ imbalance treatment: \texttt{deterministic\_mpc},
 quarter-hour start, over the remainder of that local delivery day. Auction
 submission, publication, fees and eligibility are unchanged. In particular,
 planned future orders are not fixed positions in this lower-level model.
+The current MPC input contract rejects \texttt{linear\_soh} and
+\texttt{linear\_soh\_fixed}; daily cycle limits are also unsupported by MPC.
+These health-aware studies therefore use the interval-level
+\texttt{track\_committed\_grid} controller, whose physical execution path does
+carry and protect the linear SOH state.
 
 For each MPC horizon, $Q_t^{\rm sub}$ contains only quantities already submitted,
 including unpriced commitments. Battery powers $c_t,d_t$, mode binaries, energy
@@ -869,12 +992,14 @@ The controller uses effective realized interval-average PV $\widetilde V_t$;
 this is an idealized interval simulator, not a subsecond telemetry/control model.
 It does not disclose this final average to the earlier auction optimizer.
 Given actual initial energy $e_t$ and retained energy $\bar e_t=\rho_t e_t$,
-the feasible charging/discharging maxima are
+let $E_t^{\min},E_t^{\max}$ be the applicable nominal bounds in a fixed mode
+or the current committed health-scaled bounds in a health-aware mode. The
+feasible charging/discharging maxima are
 \begin{align}
  C_t&=\min\left\{\overline P,
-           \frac{\pos{E^{\max}-\bar e_t}}{\eta_c\Delta_t}\right\},\\
+           \frac{\pos{E_t^{\max}-\bar e_t}}{\eta_c\Delta_t}\right\},\\
  D_t&=\min\left\{\overline P,
-           \frac{\eta_d\pos{\bar e_t-E^{\min}}}{\Delta_t}\right\}.
+           \frac{\eta_d\pos{\bar e_t-E_t^{\min}}}{\Delta_t}\right\}.
 \end{align}
 First clip the planned charge/discharge commands to these maxima, obtaining
 $c_t^0,d_t^0$. Simultaneous positive requested charging and discharging after
@@ -1382,8 +1507,10 @@ book enter next-day planning through the projected boundary state below.
 \subsection{Forecast-based projection of the next initial state}
 For the default retained-plan controller, at a decision cutoff $c_k$, let $x_k^{\rm obs}$ be the most recent observed
 physical state at boundary $\tau_{i_k}\le c_k$. This state includes energy,
-cumulative executed throughput/degradation and, when relevant, depth-model
-segment history. The current continuous controller requires zero configured
+cumulative executed throughput/degradation, daily AC-throughput usage when a
+cycle cap is enabled, and the typed health checkpoint when a SOH model is
+active; Xu mode additionally carries its depth-model segment history. The
+current continuous controller requires zero configured
 telemetry latency, treating an interval's actual state as observable at its
 end; preflight rejects a nonzero \path{source.telemetry_latency_minutes}.
 This restriction is independent of the weather forecast's availability lag.
@@ -1451,12 +1578,18 @@ not inferred from unavailable 31 December physical operation. Eligible
 still required. After the first midnight, there is no daily SOC reset.
 
 The configured terminal constraint is applied only when planning the final
-delivery day and only when the target is non-null:
+delivery day and only when the target is non-null. In nominal-capacity mode,
+the January example is
 \begin{equation}
  e_{d_F,|\mathcal T_{d_F}|}
    =E^{\rm nominal}\,s_F/100,\qquad s_F=50
        \quad\hbox{(SOC percentage in the January example)}.
 \end{equation}
+For \texttt{linear\_soh} and \texttt{naumann\_lfp} with
+\texttt{terminal\_soc\_basis: available\_capacity}, the right-hand side is
+instead $K_{d_F,|\mathcal T_{d_F}|}s_F/100$, using the forecast capacity at the
+terminal boundary. An explicit MWh target remains absolute and is not rewritten
+as a percentage target.
 Under the default retained-plan controller, intermediate midnight states have
 no equality target or energy salvage price. Optional MPC instead uses its
 configured inventory treatment from Section~\ref{sec:realtime-mpc}.
@@ -1570,7 +1703,8 @@ These are operating counterfactuals on the same realized prices and PV data;
 terminal inventory is reported separately because no terminal energy salvage
 value is included.
 \item Continuous daily planning across consecutive delivery days. Each
-strategy carries actual SOC, degradation history, submitted commitments,
+strategy carries actual SOC, degradation history, typed health state when
+enabled, daily AC-throughput usage when capped, submitted commitments,
 transaction-fee volume and cash ledger through local midnight. The daily MILP
 remains one delivery day at a time; it is not a month-long joint optimization.
 The January 2026 and August 2026 four-farm configurations compare updating
@@ -1578,6 +1712,12 @@ deterministic and 51-member exact-delivery PV forecasts with a daily DA-only
 perfect-PV reference. August is restricted to 2--31 August because the required
 31 July ensemble cycle for 1 August is absent. The opening SOC on 2 August is a
 new configured initial assumption, not a state carried from 1 August.
+The linear-SOH branch additionally provides a 21-day farm-1 integrated study
+and a matched four-farm comparison from 1 January through 29 August 2026.
+Those launchers and preflight rules are implemented in
+\path{scripts/run_linear_soh_farm_comparison.py}; the committed study notes are
+plans and reproducibility instructions, not numerical evidence unless a saved
+manifest and validated output is present.
 \end{itemize}
 
 The January 2025 participation study uses independent delivery days. The
@@ -1674,12 +1814,11 @@ SOC percentages remain common, while automatic battery dimensions resolve from
 overrides take precedence over these automatic dimensions. The reusable
 \path{configs/full_experiments/gme_day.yaml} exposes this workflow.
 
-The current 50\% study is configured by
+The standard configuration currently resolves farm-specific hypothetical BESS
+dimensions, a 7--93\% SOC box, directional combined efficiencies of
+$\sqrt{0.90}=0.9486832981$, and an illustrative POI equal to the selected AC
+nameplate. The older farm-910 January-2025 50\% study remains available at
 \path{configs/full_experiments/gme_oracle_2025-01-01_farm910_perfect_pv_comparison_terminal_soc_50.yaml}.
-Its inherited assumptions include a 5 MWh battery, 2.5 MW symmetric power,
-a 7--93\% SOC box, directional combined efficiencies of
-$\sqrt{0.90}=0.9486832981$ and a 6.638 MW directional POI. Their product
-gives 90\% AC-to-AC round-trip efficiency for all farms.
 These are reproducible study settings, not confirmed anonymous-farm hardware.
 
 
@@ -1696,11 +1835,15 @@ The shared per-farm hypothetical BESS dimensions are:
 \end{tabular}
 \end{center}
 The shared 7--93\% SOC limits are converted to energy after selecting capacity;
-replacement cost scales with that capacity. Throughput economics remain the
-configured historical USD 115/kWh proxy, 1.0389 USD/EUR conversion and 2,500
-reference cycles at 80\% depth. They have not been updated to a 2026 equipment
-quote. With the current efficiencies the derived AC-throughput wear cost is
-27.635145 EUR/MWh; no dynamic capacity fade is simulated.
+replacement cost scales with that capacity. The standard throughput economics
+use the 2025 BNEF proxy of USD 70/kWh, 1.1637 USD/EUR, 2,500 reference cycles
+at 80\% depth, and zero salvage. With the current efficiencies the derived
+AC-throughput wear cost is approximately 15.017397 EUR/MWh. This default mode
+has no capacity fade or calendar charge. The opt-in linear-SOH research
+configurations instead use the same replacement economics with 1\% annual
+calendar loss, 6,000 reference full EFC, 17\% allocated cycling loss, 80\%
+EOL SOH, and available-capacity SOC targets; see
+Section~\ref{sec:linear-soh} and \path{configs/research/linear_soh_all_farms_2026.yaml}.
 
 Fresh experiment runs default to
 \path{experiment_outputs.overwrite_existing: true}: repeating the same ID
@@ -1732,9 +1875,12 @@ include their different delivery windows and common-horizon comparisons.
 Solver settings use relative MIP gap $10^{-4}$ (0.01\%) by default, with no absolute
 MIP gap configured. Configurable \path{feasibility_tolerance} and
 \path{integrality_tolerance} map to Gurobi's numerical feasibility and integer
-tolerances. The historical YAML sets both to $10^{-8}$ to avoid tiny binary-mode
-leakage while preserving the independent validator's physical checks.
-The shared time limit is 120 seconds per solve with 10 solver threads. LP model
+tolerances. The standard configuration defers these tolerances to Gurobi;
+many historical studies pin them to $10^{-8}$, while the current linear-SOH
+studies use $10^{-5}$. The standard time limit is 120 seconds per solve with
+10 solver threads. The linear-SOH integrated study uses 60 seconds and 10
+threads; its matched four-farm launcher uses 60 seconds and 3 threads per
+solve. LP model
 files are not generated by default; a study may explicitly enable model export,
 and infeasibility diagnostics have their own switch. Objective comparisons use
 achieved \texttt{ObjVal}, not a claim of exact global optimality beyond the
@@ -1786,8 +1932,16 @@ fallback choices remain part of the experiment.
 
 The model currently omits continuous trading, order acceptance, market impact,
 multiple-farm network coupling, ancillary services, intrainterval dynamics,
-ramping/startup constraints, dynamic capacity loss, calendar aging, thermal
-battery dynamics, fixed operating costs and investment cash-flow optimization.
+ramping/startup constraints, thermal battery dynamics, fixed operating costs
+and investment cash-flow optimization. The default fixed-throughput mode also
+omits capacity fade and calendar aging, but the opt-in \texttt{linear\_soh} and
+\texttt{naumann\_lfp} modes now implement health-aware capacity constraints and
+chronological health checkpoints. The linear-SOH calibration is additive,
+linear and illustrative: it omits temperature, C-rate, depth-dependent,
+resistance, recovery, augmentation and replacement economics beyond its simple
+wear valuation. Real-time MPC/adaptive MPC and frozen-plan daily cycle limits
+are not yet compatible with the linear-SOH mode; grid-tracking continuous
+execution is the supported path.
 The generic \texttt{backtest} CLI remains synthetic-only; the separate historical
 \texttt{experiment-gme-oracle}, \texttt{experiment-participation} and
 \texttt{experiment-continuous} workflows are the implemented manual-data replays.
