@@ -1,0 +1,584 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=24mm]{geometry}
+\usepackage{amsmath,amssymb,mathtools,booktabs,array,graphicx,xurl}
+\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue]{hyperref}
+\usepackage{enumitem}
+\setlist{itemsep=3pt,topsep=4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlength{\emergencystretch}{3em}
+\setcounter{tocdepth}{1}
+\newcommand{\pos}[1]{\left[#1\right]_+}
+\newcommand{\E}{\mathbb E}
+\DeclareMathOperator{\clip}{clip}
+\hypersetup{pdftitle={From farm and weather data to solar and battery trading decisions},pdfauthor={PV--BESS research programme}}
+\title{From Farm and Weather Data\\to Solar and Battery Trading Decisions}
+\author{Data, ensemble formulation and real-time delivery}
+\date{4 November 2026}
+\begin{document}
+\maketitle
+\begin{abstract}
+A solar farm owner must commit electricity before its production is known.
+Battery storage provides flexibility, while successive auctions create
+opportunities to revise the contracted position as weather information
+improves. We study this problem using four northern-Italian farms, historical
+production and irradiance, regularly updated weather forecasts, and 50-member
+weather ensembles. Weather is converted into possible AC production paths that
+are used to plan physically feasible trading and battery decisions.
+Auction participation studies investigate the importance of jointly optimizing current trades
+and future adjustments.
+This report explains the available data, the forecast-to-decision process,
+the deterministic and ensemble formulations, and physical delivery control.
+The full optimization and supporting
+equations are collected in appendices.
+\end{abstract}
+\tableofcontents
+\newpage
+
+\section{The problem and the core idea}
+A photovoltaic (PV) farm and a battery share a grid connection. Solar generation
+can be exported, stored or curtailed; the battery can be charged by the local farm or by grid imports 
+while also being able to discharge to the network. There is no local load.
+The producer sells and buys energy in the Italian day-ahead market
+(MGP) and the three intraday auctions (MI1, MI2 and MI3). 
+Later auctions can adjust the resulting position, while the
+battery has the double function of separating instantenous generation 
+from future trades and of offering flexibility for real time operations 
+when production differs from forecasts.
+
+The core idea is to jointly optimize at each auction the current market positions and 
+expected future adjustments given  available information and present 
+(or projected) State of Charge (SoC). This allows to take advantage of price 
+spreads while respecting physical constraints of our assets, speculating 
+on market prices up until delivery. Only current auction trades 
+are binding while future ones can still be updated as newer production 
+forecasts are available. The actual battery state links the decisions across delivery intervals and days.
+
+
+We formulate the problem as a Mixed-integer Linear Program (MILP) and solve it 
+to optimality via GUROBI. The model maximizes expected
+ remaining auction revenue less battery wear and
+trading costs, subject to energy conservation, exclusive (binary) charging/discharging,
+stored-energy bounds and the shared grid limit. The full optimization is in
+Appendix~\ref{app:auction}.
+
+We assess profits together with imbalance, curtailment, wear and
+ending stored energy, while assuming to be a price-taker market participant.
+
+\section{The available data}
+\subsection{Four farms and their historical records}
+The dataset covers four anonymous farms in the northern-Italian bidding zone.
+ The supplied metadata describe
+fixed arrays and single-axis trackers and the battery are hypothetical study assets:
+\begin{center}\small
+\begin{tabular}{rllrr}
+\toprule Farm & AC capacity (MW) & Declared technology & Battery (MWh) & Power (MW)\\\midrule
+1   & 0.95328 & Fixed array & 0.75 & 0.5\\
+345 & 1.52460 & Fixed array & 1.00 & 0.5\\
+901 & 4.16000 & Bifacial single-axis tracker & 2.00 & 1.0\\
+910 & 6.63800 & Single-axis tracker & 5.00 & 2.5\\
+\bottomrule\end{tabular}\end{center}
+ Their energy and power ratings,
+7--93\% state-of-charge range, 90\% round-trip efficiency and connection limits
+are modeling assumptions. Exact farm coordinates are unavailable, so solar-position
+calculations use documented geographical proxies;
+
+Historical records run from 1 January 2025 to 31 August 2026 on a 15-minute
+UTC grid: 58,368 timestamps for each farm. They contain AC power, historical
+\emph{satellite} global horizontal irradiance (GHI), and historical diffuse fraction.
+
+
+\subsection{Updating deterministic weather forecasts}
+
+Given that market positions must be traded mostly the day before delivery, obtaining accurate
+PV production forecasts for the next day is imperative. We use weather-to-pv models to obtain such estimates.
+
+The main weather dataset comes from the ECMWF (European Centre for Medium-range Weather Forecast) archive
+ containing 4 deterministic weather forecasts cycles per day (initialized every six hours)
+from 30 December 2024 to 31 August 2026. Each run simulates up until 48 hours from the initialization time. 
+The weather fields include several irradiance components, temperature, wind and cloud cover.
+
+Several cycles predict the same delivery interval with newly available information. This
+provides a record of forecast revision as delivery approaches. The four daily
+issues are successive information updates, each supplying one deterministic
+weather trajectory.
+
+In the studies, forecasts are assumed to become available six or seven hours after
+initialization.
+
+\subsection{Weather ensembles}
+Two separate archives supply \emph{50 weather members for the same issue and
+lead times}, with the same four farms and 0--48-hour lead coordinates:
+
+These members represent alternative weather trajectories within one forecast
+issue. The spread supplies uncertainty information that a single deterministic forecast
+cannot describe. As more data becomes available, the ensemble can provide a more comprehensive view of potential outcomes,
+and act as training data for developing more sophisticated forecasting generation methods for stochastic methods.
+
+
+\subsection{Market observations}
+Historical clearing curves cover DA and the three intraday auctions, with
+imbalance-settlement prices used to value actual delivery deviations. 
+Physical operation uses quarter-hours intervals resulting in 96 time steps per day, 
+mirroring the products granularity.
+
+The participation comparisons use actual future auction prices as a common
+price-information benchmark. This isolates choices about market access,
+production forecasts and physical flexibility under that benchmark. Their
+profits must be interpreted with this price-foresight assumption. 
+We are also developing price prediction models based on load and generation 
+forecasts as well as past historical prices. The first results show that 
+real operating profits with price proxies are around a third or a fourth 
+compared to simulations using actual realized prices. Real bidding and auction behavior 
+has not been included in this work yet.
+
+
+\section{From weather information to production and decision paths}
+\subsection{Selecting information at the auction cutoff}
+The study uses the following market timeline, in Italian local time. Decisions
+are taken five minutes before each gate:
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule Auction & Gate & Delivery covered & Latest typical weather issue\\\midrule
+DA & Previous day, 12:00 & Whole next day & Previous day, 00 UTC\\
+IDA1 & Previous day, 15:00 & Whole next day & Previous day, 06 UTC\\
+IDA2 & Previous day, 22:00 & Whole next day & Previous day, 12 UTC\\
+IDA3 & Delivery day, 10:00 & Noon to midnight & Delivery day, 00 UTC\\
+\bottomrule\end{tabular}\end{center}
+The last column follows the six-hour release assumption and requires sufficient
+remaining-horizon coverage. In our data weather forecasts have a 48-hour horizon allowing us
+to have predictions for trading in day ahead markets.
+ At every cutoff, the deterministic forecast is
+updated to the latest eligible issue. Given the raw data size of all 4 cycles of the ensemble,
+only the 00 UTC is used for the ensemble studies.
+
+\subsection{Converting weather into AC generation}
+The baseline physical forecast is taken from the pvlib library. It first derives direct and diffuse irradiance components,
+then projects them onto the array or tracker plane. It estimates module
+temperature from air temperature, wind and plane-of-array irradiance, computes
+DC production and converts it to AC power. Output is bounded by the farm AC
+rating and forced to zero during the specified seasonal nighttime windows.
+Effective conversion parameters can be estimated from historical data.
+
+Statistical and time-series neural models provide another mapping from weather, calendar,
+lead-time and farm information to AC production. Historical power and irradiance
+support fitting and diagnosis; evaluation uses the forecast weather available
+for the delivery interval. Where learning uses historical irradiance, the shift
+to forecast irradiance is stated explicitly. Chronological training, selection
+and evaluation periods are kept distinct. Measured-only and reconstructed-target
+scores answer different questions.
+
+Each ensemble weather member passes separately through the selected conversion
+model, producing a complete AC power path on the delivery grid. The study's
+51-path input combines these 50 paths with the updating deterministic forecast.
+This allows us to generate a set of possible coherent scenarios instead of using
+independent sampling. Future studies, when more data becomes available, will investigate ways
+to generate similar temporally correlated trajectories for a more statistically sound stochastic optimization.
+
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{docs/figures/research_report/data_to_decisions.pdf}
+\caption{Historical records support the production mapping and evaluation.
+Eligible weather issues supply forecast paths; those paths support auction
+and physical decisions. Realized delivery supplies the carried battery state.}
+\end{figure}
+
+\subsection{Turning forecast paths into a trading policy}
+At a given cutoff, a production path is a possible external input. A decision
+path consists of auction quantities and feasible battery/solar actions along
+the represented information history. Scenarios with the same information must
+share the same trajectory.
+
+\subsubsection{Deterministic and ensemble formulations}
+The deterministic case optimizes against one eligible AC production forecast.
+It chooses auction quantities, charging/discharging and curtailment so that the
+forecast grid exchange exactly matches the cumulative contracted position in
+each delivery interval. Energy, power, grid and terminal constraints apply to
+this one trajectory. At a later auction the same problem is solved again with
+updated information and the battery state appropriate to that decision.
+
+The ensemble case uses 50 production paths from the preceding delivery day's
+00 UTC weather issue plus the updating deterministic path, each weighted
+equally at $1/51$. Auction quantities
+and the entire planned battery schedule are shared across all represented
+paths. Their common initial energy and charging/discharging imply a common
+stored-energy trajectory. Solar curtailment can differ with available production.
+For contracted energy $Q_t$, common battery powers $c_t,d_t$ and path-specific
+curtailment $u_{s,t}$, exact delivery requires
+\begin{equation}\label{eq:main-ensemble-balance}
+ (V_{s,t}-u_{s,t}+d_t-c_t)\Delta_t=Q_t,
+ \qquad 0\le u_{s,t}\le V_{s,t},\qquad\forall s,t.
+\end{equation}
+Thus one submitted position and battery plan must be feasible under every
+represented production path. Other possibilities like allowing each path
+to have its own schedule while sharing the first action is a possible extension.
+
+\begin{center}\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.20\textwidth}
+                >{\raggedright\arraybackslash}p{0.34\textwidth}
+                >{\raggedright\arraybackslash}p{0.34\textwidth}}
+\toprule & Deterministic case & Strict ensemble case\\\midrule
+Production input & One updating forecast & 50 frozen weather paths and one updating forecast\\
+Trade and battery plan & One schedule & One schedule shared across all paths\\
+PV curtailment & For the single forecast & Adapts to production in each path\\
+Planned delivery & Exact for one forecast & Exact for every represented path\\
+Main effect & Feasibility for the forecast trajectory & Feasibility over the intersection of pathwise constraints\\
+\bottomrule\end{tabular}\end{center}
+
+Under the common actual-price curves used here, exact delivery makes useful
+solar injection identical across paths. It is therefore limited by the lowest
+available production at each interval: $0\le i_t\le\min_sV_{s,t}$, whereas the
+deterministic case has $0\le i_t\le V_{0,t}$. This envelope is an exact
+simplification under the shared-control assumptions. 
+
+The objective retains a scenario-weighted expectation, but weights do not
+soften constraints imposed on every member.
+This explains the conservatism of this strict formulation. Allowing planned
+deviations or future battery actions conditional on new observations defines
+a different stochastic formulation and is being investigated.
+
+\subsection{Reoptimizing the remaining decisions}
+
+Integrated planning optimizes the remaining participating auctions together.
+Only the closing auction's quantity is submitted. At the next gate, that order
+is fixed (or in future iterations updated with actual accepted trades)
+ and provisional later orders are reoptimized with new eligible
+forecasts. During delivery, commitment tracking adjusts physical battery power
+within its energy, power and grid limits. Actual SOC, submitted commitments,
+wear and transaction-fee state carry into subsequent decisions and days. A
+forecast projection supplies the starting state for tomorrow's plan while
+today's delivery is still in progress; the realized state governs execution.
+
+\section{Imbalances and real-time control}
+Even an exactly balanced forecast plan can produce a realized imbalance:
+actual exported energy differs from the submitted position, and the signed
+deviation is valued at the applicable settlement price. For realtime operation, 
+a feedback policy must be chosen to minimize imbalances. Our baseline is a
+\emph{greedy grid-tracking policy}. In each quarter-hour, it adjusts battery
+power to bring grid exchange toward the contracted target, discharging for
+a shortfall and charging for a surplus within available power and SOC limits.
+It releases scheduled curtailment when useful and redirects otherwise-curtailed
+PV into the battery when charging power and SOC headroom permit, while
+preserving the grid-exchange target. Remaining excess PV is curtailed.
+This local correction uses interval-average PV
+feedback in the replay; it does not optimize the consequences for later
+intervals. The current \emph{model predictive control (MPC)} study instead
+reoptimizes over the remaining delivery day every 15 minutes, using the current
+battery state, fixed commitments and eligible deterministic or ensemble PV
+forecasts. It trades expected imbalance volume or forecast settlement value
+against wear and terminal energy, executes only the first action and repeats.
+The comparison asks whether anticipating later shortfalls and preserving
+flexibility improves delivery and operating profit relative to greedy tracking.
+The physical controller submits no new auction orders, but the changed battery
+state affects subsequent auction decisions.
+
+
+\begin{table}[htbp]
+\centering
+\caption{Continuous greedy grid-tracking results oracle prices, 1 January--31 August 2026.}
+\label{tab:continuous-grid-tracking-results}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrr}
+\hline
+Metric & Farm 1 (new) & Farm 1 (previous) & Farm 345 & Farm 901 & Farm 910 \\
+\hline
+Total installed capacity (MW) & 0.95328 & 0.95328 & 1.52460 & 4.16000 & 6.63800 \\
+Forecasting Model & BiGRU & BiGRU & BiGRU & TCN  & TCN \\
+
+Realized operating profit (EUR) & 165,806.38 & 164,206.15 & 271,676.98 & 967,777.75 & 1,547,926.25 \\
+Auction revenue (EUR) & 181,953.78 & 176,836.03 & 298,667.43 & 1,058,105.79 & 1,747,432.44 \\
+Signed imbalance settlement (EUR) & -9,832.26 & -5,932.07 & -16,724.55 & -68,157.65 & -154,668.67 \\
+Degradation cost (EUR) & 6,315.14 & 6,697.81 & 10,265.91 & 22,170.39 & 44,837.52 \\
+Gross PV production before curtailment (MWh) & 684.70 & 684.70 & 1,325.14 & 5,358.40 & 8,367.90 \\
+Absolute imbalance (MWh) & 56.78 & 36.71 & 97.41 & 412.48 & 926.08 \\
+Absolute imbalance / gross PV (\%) & 8.29 & 5.36 & 7.35 & 7.70 & 11.07 \\
+Signed net imbalance (MWh) & -54.73 & -33.44 & -93.80 & -410.41 & -918.67 \\
+PV curtailment (MWh) & 21.78 & 43.54 & 227.02 & 204.53 & 225.70 \\
+PV curtailment / gross PV (\%) & 3.18 & 6.36 & 17.13 & 3.82 & 2.70 \\
+Battery charge (MWh) & 120.27 & 127.56 & 195.46 & 422.22 & 853.02 \\
+Battery discharge (MWh) & 108.25 & 114.81 & 176.02 & 380.04 & 769.46 \\
+Final state of charge (\%) & 49.01 & 48.90 & 38.87 & 47.77 & 13.20 \\
+\hline
+Retained metered AC (intervals) & 14,828 & 14,828 & 14,491 & 14,885 & 10,212 \\
+Monthly night zero (intervals) & 8,332 & 8,332 & 8,332 & 8,332 & 8,332 \\
+Reviewed pvlib replacement (intervals) & 137 & 137 & 40 & 72 & 4,713 \\
+Retained-exclusion pvlib (intervals) & 27 & 27 & 459 & 26 & 67 \\
+\hline
+\end{tabular}%
+}
+\par\smallskip
+\parbox{0.98\textwidth}{\footnotesize\textit{Notes:} All runs use the latest available deterministic forecast cycle, greedy grid tracking and actual auction-price curves in planning. Gross PV is available AC production before curtailment and may contain synthetic values to isolate outages. Percentages use gross PV over the entire replay as their denominator. Signed imbalance settlement is realized cash flow.}
+\end{table}
+
+% Requires \usepackage{graphicx} for \resizebox.
+\begin{table}[htbp]
+\centering
+\caption{Continuous greedy grid-tracking results with a daily 50\% auction-planning terminal SOC, 1 January--29 August 2026.}
+\label{tab:continuous-grid-tracking-daily-soc}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrr}
+\hline
+Metric & Farm 1 & Farm 345 & Farm 901 & Farm 910 \\
+\hline
+Total installed PV capacity (MW) & 0.95328 & 1.52460 & 4.16000 & 6.63800 \\
+Forecasting model & BiGRU & BiGRU & TCN & TCN \\
+Realized operating profit (EUR) & 163,338.71 & 263,162.85 & 952,546.10 & 1,524,282.09 \\
+Auction revenue (EUR) & 173,432.03 & 280,831.45 & 1,022,908.66 & 1,667,040.39 \\
+Signed imbalance settlement (EUR) & -3,514.05 & -7,187.83 & -48,457.27 & -95,521.57 \\
+Degradation cost (EUR) & 6,579.27 & 10,480.78 & 21,905.29 & 47,236.72 \\
+Gross PV production before curtailment (MWh) & 677.35 & 1,310.74 & 5,302.05 & 8,279.71 \\
+Absolute imbalance (MWh) & 22.35 & 46.12 & 307.70 & 614.51 \\
+Absolute imbalance / gross PV (\%) & 3.30 & 3.52 & 5.80 & 7.42 \\
+Signed net imbalance (MWh) & -20.49 & -40.52 & -302.19 & -600.62 \\
+PV curtailment (MWh) & 24.33 & 278.97 & 241.71 & 272.00 \\
+PV curtailment / gross PV (\%) & 3.59 & 21.28 & 4.56 & 3.29 \\
+Battery charge (MWh) & 125.29 & 199.50 & 416.89 & 898.56 \\
+Battery discharge (MWh) & 112.78 & 179.76 & 375.77 & 810.74 \\
+Final state of charge (\%) & 47.65 & 28.07 & 19.67 & 7.00 \\
+\hline
+Retained metered AC (intervals) & 14,696 & 14,359 & 14,753 & 10,212 \\
+Monthly night zero (intervals) & 8,272 & 8,272 & 8,272 & 8,272 \\
+Reviewed pvlib replacement (intervals) & 137 & 40 & 72 & 4,581 \\
+Retained-exclusion pvlib (intervals) & 27 & 459 & 26 & 67 \\
+User-requested zero (intervals) & 0 & 2 & 9 & 0 \\
+\hline
+\end{tabular}%
+}
+\par\smallskip
+\parbox{0.98\textwidth}{\footnotesize\textit{Notes:} The 50\% terminal SOC is imposed in the auction plan for each delivery day; the greedy real-time controller does not enforce it. The final SOC reported is the actual end-of-replay SOC. Runs use the latest eligible deterministic forecast cycle and actual auction prices in planning. PV model selection and current-interval realized PV are retrospective. Gross PV is available AC production before curtailment and includes curated synthetic values and reconstructed exclusions. Percentages use gross PV over the replay as the denominator. Signed imbalance settlement is realized cash flow; negative net imbalance indicates a shortfall. Degradation is a modeled cost, and profit does not value final battery inventory. Night zeros and synthetic values are not independent metered observations.}
+\end{table}
+
+
+
+\section{Participation studies: the importance of joint optimization}
+The four auctions give 15 nonempty participation profiles. We compare their
+integrated planning with sequential all-auction planning, which optimizes only
+the current auction's trade, and a perfect-production reference. Each profile
+carries its own SOC, commitments, wear and fees chronologically. The January
+2026 comparison starts at 90\% SOC and uses a 50\% planning terminal target.
+Figure~\ref{fig:participation} summarizes farm 1. Actual future auction prices
+are shared across paths, so integrated planning also benefits from anticipating
+cross-auction spreads.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.96\textwidth]{docs/figures/research_report/participation_profiles.pdf}
+\caption{Farm 1, continuous January 2026: monthly operating profit for all
+15 auction subsets and the two references. Paired bars compare the updating
+deterministic and strict 51-path formulations under actual-price foresight. DA = Day Ahead, IDA=IntraDay Auction}
+\label{fig:participation}
+\end{figure}
+
+For farm 1's all-auction profile, ensemble planning reduces absolute imbalance
+from 5.818 to 1.577 MWh, while realized curtailment increases from zero to
+0.775 MWh relative to deterministic planning. This illustrates the trade-off
+between tighter delivery tracking and curtailed solar energy. These curtailment
+totals are the residual after real-time feedback, which can redirect
+otherwise-curtailed PV into the battery when charging power and SOC headroom
+are available.
+
+Future studies will repeat this experiment with predicted prices, measuring 
+how uncertainties interact with profits in all-auction participation.
+
+\section{What this framework enables next}
+This work connects forecast revision, production uncertainty and
+sequential participation within one physical chronology. The next questions
+are how forecast calibration and price prediction change those participation
+results, and how receding-horizon battery control uses new observations between
+auction gates. These developments build on the same data-to-path-to-decision
+structure. Our framework combines multiple ideas from the literature like multi-auction 
+participation and scenario-based stochastic optimization with accurate and historically 
+available weather data and realtime feedback controllers.
+
+\clearpage
+\appendix
+
+\section{Full residual auction optimization}
+\label{app:auction}
+\subsection{Sets, parameters and signs}
+Let $t\in\mathcal T$ index the remaining physical intervals of a delivery day,
+$\Delta_t$ their duration in hours, $s\in\mathcal S$ scenarios with probabilities
+$w_s$, and $a\in\mathcal A_k$ auctions still open at decision $k$.
+$\mathcal T_a$ is auction $a$'s eligible delivery set. Native products group
+physical intervals; their identifiers retain daylight-saving offsets.
+
+Solar availability is $V_{s,t}$ MW AC, battery capacity $E$ MWh, power limit
+$\bar P$ MW, energy bounds $E^{\min},E^{\max}$, efficiencies $\eta_c,\eta_d$
+and hourly self-discharge $\sigma$. The grid limits are $P^{\rm imp},P^{\rm exp}$.
+$Q_t^{\rm fix}$ is the signed MWh position from all earlier submitted quantities,
+including still-unpriced orders. Positive trade/grid signs mean sale/export.
+Auction price coefficients are $\pi_{a,s,t}$ in EUR/MWh.
+
+Controls $c_{n,t},d_{n,t}$ are charging/discharging MW; $z_{n,t}$ is a charging
+binary. Curtailment is $u_{m,t}$ MW, injection $i_{s,t}$ MW, grid exchange
+$g_{s,t}$ MW and internal energy $e_{s,t}$ MWh. $q_{a,n,t}$ is a signed auction
+adjustment in MWh. Node maps $n_t(s),n_a(s),m_t(s)$ encode observable history.
+Leaf values below refer to their node-owned variables, so indistinguishable
+histories cannot take different actions.
+
+\subsection{Complete base problem}
+For throughput wear $D_s=c_{\rm thr}\sum_t(c_{s,t}+d_{s,t})\Delta_t$ and
+optional import cost $I_s=f\sum_t\pos{-g_{s,t}}\Delta_t$, the residual model is
+\begingroup\small
+\begin{align}
+ \max\quad &\sum_sw_s\left[
+    \sum_{a\in\mathcal A_k}\sum_{t\in\mathcal T_a}\pi_{a,s,t}q_{a,n_a(s),t}
+       -D_s-I_s-C_s^{\rm trade}\right] \label{eq:short-objective}\\
+ \text{s.t.}\quad
+ &i_{s,t}+u_{m_t(s),t}=V_{s,t},\quad i_{s,t}\ge0,\quad u_{m_t(s),t}\ge0,
+                                                         &&\forall s,t,\\
+ &g_{s,t}=i_{s,t}+d_{n_t(s),t}-c_{n_t(s),t},
+                                                         &&\forall s,t,\\
+ &-P^{\rm imp}\le g_{s,t}\le P^{\rm exp},                  &&\forall s,t,\\
+ &0\le c_{n,t}\le\bar Pz_{n,t},\quad
+   0\le d_{n,t}\le\bar P(1-z_{n,t}),\quad z_{n,t}\in\{0,1\},&&\forall n,t,\\
+ &e_{s,t+1}=(1-\sigma)^{\Delta_t}e_{s,t}
+       +\eta_cc_{n_t(s),t}\Delta_t-d_{n_t(s),t}\Delta_t/\eta_d,
+                                                         &&\forall s,t,\\
+ &E^{\min}\le e_{s,t}\le E^{\max},\quad e_{s,0}=e^k,       &&\forall s,t,\\
+ &Q_{s,t}=Q_t^{\rm fix}+\sum_{a:t\in\mathcal T_a}q_{a,n_a(s),t},
+                                                         &&\forall s,t,\\
+ &g_{s,t}\Delta_t=Q_{s,t},                                &&\forall s,t,\\
+ &-P^{\rm imp}\Delta_t\le q_{a,n,t}\le P^{\rm exp}\Delta_t,&&\forall a,n,t\in\mathcal T_a,\\
+ &-P^{\rm imp}\Delta_t\le Q_t^{\rm fix}
+           +\sum_{b\le a:t\in\mathcal T_b}q_{b,n_b(s),t}
+            \le P^{\rm exp}\Delta_t,                     &&\forall a,s,t,\\
+ &q_{a,n,t}/\Delta_t=q_{a,n,t'}/\Delta_{t'},
+                  &&t,t'\text{ in the same native product}.\label{eq:short-product}
+\end{align}
+\endgroup
+Only eligible quantities exist. The last equality ties average power within a
+native product; on equal quarter-hours it ties MWh shares directly. Fixed
+initial energy can be observed or a forecast projection to the eligible
+boundary. A configured terminal equality $e_{s,T}=e_F$ and/or floor
+$e_{s,T}\ge e_{\rm floor}$ is added where the study requires it. A planning
+terminal target does not itself force an algebraic feedback controller to end
+at that realized energy.
+
+
+Earlier auction cash and incurred wear are sunk and absent from
+\eqref{eq:short-objective}. Only the closing auction's order is submitted;
+other quantities are revisable plans. Sequential planning replaces
+$\mathcal A_k$ by the single current auction.
+
+
+
+
+\section{Battery wear, control and realized accounting}
+\subsection{Wear models}
+For replacement value $R$, reference internal cycle depth $d_0$, life $N$ and
+capacity $E$, AC throughput wear can be calibrated as
+\begin{equation}
+ c_{\rm thr}=\frac{R}{Nd_0E(1/\eta_c+\eta_d)},\qquad
+ D=c_{\rm thr}\sum_t(c_t+d_t)\Delta_t.
+\end{equation}
+An optional segmented depth model uses stress $\Phi(d)=\alpha d^\beta$,
+$\beta\ge1$, $J$ segments and marginal discharge cost
+\begin{equation}
+ m_j=\frac{RJ}{\eta_dE}\{\Phi(j/J)-\Phi((j-1)/J)\},
+ \qquad D=\sum_{t,j}m_jd_{j,t}\Delta_t.
+\end{equation}
+Segment energy transitions sum to aggregate energy; shallow-first charging and
+discharging priorities preserve cycle-depth memory. The segment vector carries
+between decisions and cannot generally be recovered from SOC alone. This is
+an approximation to cycle wear~\cite{xu}.
+
+\subsection{Feedback, chronology and profit}
+Commitment tracking uses target $g_t^*=Q_t^{\rm sub}/\Delta_t$ and interval PV.
+Write $\rho_t=(1-\sigma)^{\Delta_t}$ for energy retention.
+Feasible charge and discharge are bounded by
+\begin{equation}
+ C_t=\min\!\left(\bar P,\frac{\pos{E^{\max}-\rho_te_t}}{\eta_c\Delta_t}\right),
+ \quad D_t=\min\!\left(\bar P,\frac{\eta_d\pos{\rho_te_t-E^{\min}}}{\Delta_t}\right).
+\end{equation}
+It adjusts net battery power toward the grid target, recovers curtailed PV
+where headroom permits, and enforces connection limits. Interval-average PV feedback is an idealized information assumption.
+Executed battery state, curtailment and deviations are retained at every interval.
+
+Realized accounting uses
+\begin{align}
+ \delta_t&=g_t^{\rm real}\Delta_t-Q_t^{\rm sub},\\
+ J^{\rm real}&=\sum_{a,t}\pi^{\rm real}_{a,t}q^{\rm sub}_{a,t}
+ +\sum_t\bigl(\lambda_t^+\pos{\delta_t}-\lambda_t^-\pos{-\delta_t}\bigr)
+ -D^{\rm real}-I^{\rm real}-C^{\rm trade,real}.
+\end{align}
+With a single settlement price this reduces to $\lambda_t\delta_t$.
+Forecast penalties, tail-risk terms and terminal continuation values are absent
+from realized cash. Final energy is reported separately. The state and binding
+positions carry across days; no daily physical reset occurs in a continuous
+comparison.
+
+
+\section{Forecast construction and information timing}
+\subsection{Issue, availability and delivery}
+For forecast initialization $\tau_v$, lead $h$ and availability $A_v$, define
+\begin{align}
+ t_{v,h}&=\tau_v+h,\qquad A_v=\tau_v+\ell_{\rm release},\\
+ v^*(k)&=\max\{v:A_v\le k,\ \text{required delivery horizon covered}\}.
+\end{align}
+Here $\ell_{\rm release}$ is the study's assumed six- or seven-hour release
+lag; the main-body auction table illustrates the six-hour case.
+The deterministic production forecast at cutoff $k$ is
+$V_{0,t}^{(k)}=f_{\theta}(X_{v^*(k),t},M)$, where $M$ denotes farm assumptions.
+For delivery day $d$, let $v_d$ be the preceding day's 00 UTC ensemble issue.
+The path input is
+\begin{equation}
+ V_{s,t}^{(k)}=f_\theta(X_{v_d,s,t},M),\quad s=1,\ldots,50,
+ \qquad w_s=\frac1{51},\quad s=0,\ldots,50.
+\end{equation}
+The deterministic path updates while the weather-ensemble issue is fixed for
+the day. Model availability and observation delays are additional eligibility
+conditions; retrospective fitted models retain their historical-use label.
+
+\subsection{Physical and statistical production mappings}
+For GHI, horizontal beam irradiance BHI and solar zenith $\theta_z$, the
+physical conversion uses the symbolic relationships implemented in the pvlib library:
+\begin{align}
+ G_{\rm DHI}&=G_{\rm GHI}-G_{\rm BHI},\qquad
+ G_{\rm DNI}\simeq G_{\rm BHI}/\cos\theta_z,\\
+ G_{\rm POA}&=G_{\rm beam}+G_{\rm sky}+G_{\rm ground},\\
+ T_{\rm mod}&=T_{\rm air}+G_{\rm POA}/(U_0+U_1v),\\
+ P_{\rm DC}&=\max\!\left(0,\frac{P_{\rm AC,rated}}{\eta_{\rm ref}}
+   \frac{G_{\rm POA}}{1000}[1+\gamma(T_{\rm mod}-T_{\rm ref})]\right),\\
+ V_t&=\mathbf1_{\{t\text{ outside the seasonal night window}\}}
+       \clip\bigl(\mathcal C(P_{\rm DC}),0,P_{\rm AC,rated}\bigr).
+\end{align}
+Low-sun handling and valid irradiance bounds are required for the DNI
+conversion. $\mathcal C$ represents the selected DC-to-AC/output-loss mapping.
+The reference coefficients are $U_0=25$, $U_1=6.84$,
+$\gamma=-0.004/{}^\circ\mathrm C$ and $\eta_{\rm ref}=0.96$; fitted historical
+conversions retain their own parameters. Tracker position and any rear
+contribution use explicit geometry assumptions.
+
+A statistical model instead learns parametrized (with parameters $\theta$) mappings from inputs to the normalized target $y_t=P_t/P_{\rm AC,rated}$:
+\begin{equation}
+ \hat\theta=\arg\min_\theta\frac1{|\mathcal D_{\rm train}|}\sum_{t\in\mathcal D_{train}}
+          \rho\bigl(f_\theta(X)_t-y_t\bigr)
+\end{equation}
+Squared or Huber loss fits point predictions; normalization and preprocessing
+are learned from training data. Calendar, weather and lead/issue features
+must be available at the cutoff. A sequence model may use the whole eligible
+issued weather sequence, including future forecast covariates. Future observed
+production is reserved for evaluation or an explicit perfect-production
+reference.
+
+For ensemble values $x_s$, probabilities $w_s$ and realized power $y$, marginal
+quality can be measured by
+\begin{equation}
+ \operatorname{CRPS}=\sum_sw_s|x_s-y|
+             -\frac12\sum_{s,r}w_sw_r|x_s-x_r|.
+\end{equation}
+RMSE, MAE, bias and coverage provide complementary diagnostics. These scores
+evaluate forecasts separately from realized profit, physical feasibility and
+serial dependence. A calibrated collection of marginals requires an explicit
+temporal coupling before it defines new production paths for storage.
+
+\begin{thebibliography}{9}
+\bibitem{xu} B. Xu et al., \emph{Factoring the Cycle Aging Cost of Batteries
+Participating in Electricity Markets}, 2017.
+\url{https://arxiv.org/abs/1707.04567}.
+\end{thebibliography}
+\end{document}
