@@ -298,8 +298,8 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.run_id):
         parser.error("run-id must contain letters, numbers, periods, underscores or hyphens")
-    if not 1 <= args.workers <= 17 or args.threads_per_solve < 1:
-        parser.error("workers must be 1..17 and solver threads positive")
+    if not 1 <= args.workers <= 48 or args.threads_per_solve < 1:
+        parser.error("workers and solver threads must be positive")
     if args.resume and not args.run:
         parser.error("--resume requires --run")
     data_root = Path(args.data_root).resolve()
@@ -353,7 +353,7 @@ def source_fingerprint():
 
 
 def run_queue(batch, configs, plan, args):
-    """Dynamically share 17 process slots between preparation and 40 trajectories."""
+    """Dynamically share configured process slots between preparation and trajectories."""
     manifest_path = batch / "manifest.json"
     fingerprints = {str(farm): _configuration_fingerprint(config) for farm, config in configs.items()}
     code_sha256 = source_fingerprint()

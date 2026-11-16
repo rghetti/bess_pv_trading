@@ -39,8 +39,8 @@ def main():
     args = parser.parse_args()
     if min(args.workers, args.threads_per_solve, args.prepare_workers, args.report_workers, args.batch_size) < 1:
         parser.error("All worker counts and batch size must be positive")
-    if args.workers > 17 or args.wait_seconds < 0:
-        parser.error("Use at most 17 replay workers and a nonnegative wait")
+    if args.wait_seconds < 0:
+        parser.error("wait-seconds must be nonnegative")
     data = Path(args.data_root).resolve()
     python = Path(sys.executable)
     environment = os.environ.copy()
