@@ -23,7 +23,7 @@ from .research_inputs import price_information_cutoff
 def validate_energy_research_settings(config):
     """Reject misspelled switches and unusable economic input combinations."""
     settings = config.get("energy_price_forecast", {})
-    allowed = {"auction_enabled", "settlement_enabled", "artifacts", "seed", "exogenous_path", "history_paths"}
+    allowed = {"auction_enabled", "settlement_enabled", "artifacts", "seed", "exogenous_path", "history_paths", "chronos_database"}
     if not isinstance(settings, dict) or set(settings) - allowed:
         raise ValueError("Unknown energy_price_forecast settings")
     for name in ("auction_enabled", "settlement_enabled"):
@@ -43,7 +43,9 @@ def validate_energy_research_settings(config):
         raise ValueError("Price history_paths must identify configured model artifacts")
     if settings.get("settlement_enabled") and "settlement" not in artifacts:
         raise ValueError("Causal settlement economics requires a settlement forecast artifact")
-    if settings.get("auction_enabled"):
+    if settings.get("chronos_database") and (not settings.get("auction_enabled") or settings.get("settlement_enabled")):
+        raise ValueError("Chronos database requires auction forecasts only")
+    if settings.get("auction_enabled") and not settings.get("chronos_database"):
         auctions = config.get("gme_oracle_experiment", {}).get("participating_auctions") or ["DA", "IDA1", "IDA2", "IDA3"]
         if set(auctions) - artifacts.keys():
             raise ValueError("Causal auction planning requires an artifact for every participating auction")
@@ -131,7 +133,12 @@ def prepare_energy_price_provider(config, prepared):
     settings = config.get("energy_price_forecast", {})
     if not (settings.get("auction_enabled") or settings.get("settlement_enabled")):
         return
-    provider = EnergyPriceProvider(config)
+    if settings.get("chronos_database"):
+        from .chronos_price_database import ChronosPriceDatabase
+        provider = ChronosPriceDatabase(config_path(config, settings["chronos_database"]),
+                                       config["gme_oracle_experiment"]["timezone"])
+    else:
+        provider = EnergyPriceProvider(config)
     prepared["energy_price_provider"] = provider
     prepared["provenance"]["energy_price_forecasts"] = provider.provenance
     checks = 0
