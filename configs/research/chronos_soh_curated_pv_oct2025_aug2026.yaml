@@ -1,0 +1,171 @@
+# Four-farm Chronos-2 participation replay with daily shrinking battery health.
+include: ../standard.yaml
+farm_id: 1
+forecast:
+  curated_realized:
+    enabled: true
+    dataset_root: data/farms/curated/reviewed_ghi_2025_to_2026_08
+continuous_optimization:
+  start_date: '2025-10-01'
+  end_date: '2026-08-28'
+  context_end_date: '2026-08-28'
+  ida3_next_day_horizon: false
+  pin_tracker_forecast_replacement: true
+  terminal_soc_scope: each_delivery_day
+  # Targets apply at the midnight ending each local delivery day.
+  terminal_soc_percent_by_month: {'04': 20.0, '05': 20.0, '06': 20.0, '07': 20.0, '08': 20.0}
+  checkpoint_enabled: true
+  validation_diagnostics: failures_only
+  planning_modes:
+  - integrated
+  perfect_pv_reference: false
+  perfect_pv_reoptimize_at_each_auction: true
+  resume: false
+  output_root: outputs/chronos_soh_oct2025_aug2026/curated_pv_full_period
+  run_id: linear_soh
+  pv_ensemble:
+    enabled: false
+    zarr: null
+    member_count: null
+    planning_policy: deterministic
+  ida3_enforce_intermediate_soc: false
+state:
+  initial_soc_percent: 50.0
+  terminal_soc_percent: 50.0
+  terminal_soc_min_percent: null
+  initial_soc_basis: available_capacity
+  terminal_soc_basis: available_capacity
+solver:
+  threads: 2
+  time_limit_seconds: 60.0
+  mip_gap: 0.0001
+  feasibility_tolerance: 1.0e-05
+  integrality_tolerance: 1.0e-05
+pv:
+  direct_exceeds_ghi: clip_and_flag
+  forecast_replacement:
+    enabled: true
+    allow_retrospective_artifacts: true
+    models_by_farm:
+      '1':
+        name: four_cycle_bigru_extended_037
+        kind: reviewed_hpo
+        artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_1/result.json
+        available_at_utc: '2026-11-09T00:00:00Z'
+      '345':
+        name: four_cycle_bigru_core_025
+        kind: reviewed_hpo
+        artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_345/result.json
+        available_at_utc: '2026-11-09T00:00:00Z'
+      '901':
+        name: four_cycle_tcn_extended_021
+        kind: reviewed_hpo
+        artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_901/result.json
+        available_at_utc: '2026-11-09T00:00:00Z'
+      '910':
+        name: four_cycle_tcn_core_029
+        kind: reviewed_hpo
+        artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_910/result.json
+        available_at_utc: '2026-11-09T00:00:00Z'
+trading:
+  optimize_imbalances: false
+execution:
+  validation_physical_absolute_tolerance: 0.00015
+  validation_battery_energy_balance_tolerance_mwh: 0.0002
+  validation_integrality_tolerance: 0.000015
+  dispatch_policy: track_committed_grid
+  infeasible_auction_policy: previous_plan
+  save_infeasibility_diagnostics: true
+  mpc_curtailment_recovery: false
+settlement:
+  enabled: true
+  database_path: outputs/chronos_soh_oct2025_aug2026/inputs/market_replay.duckdb
+experiment_outputs:
+  overwrite_existing: false
+  plots: true
+  save_model_files: false
+gme_oracle_experiment:
+  study_id: null
+  delivery_day: null
+  timezone: Europe/Rome
+  price_database: outputs/chronos_soh_oct2025_aug2026/inputs/market_replay.duckdb
+  provider: gme
+  zone: NORD
+  auction_datasets:
+    DA:
+      dataset: day_ahead_prices
+      native_interval_minutes: null
+    IDA1:
+      dataset: ida1_prices
+      native_interval_minutes: 15
+    IDA2:
+      dataset: ida2_prices
+      native_interval_minutes: 15
+    IDA3:
+      dataset: ida3_prices
+      native_interval_minutes: 15
+  missing_auction_policy: skip_if_no_products_fail_if_partial
+  price_information: causal_forecast
+  auction_planning_mode: integrated
+  decision_resolution_minutes: 15
+  price_display_resolution_minutes: 15
+  participating_auctions:
+  - DA
+  - IDA1
+  - IDA2
+  - IDA3
+realtime_mpc_comparison:
+  mode: continuous
+  controllers:
+  - track_committed_grid
+  frozen_source: null
+  check_only: false
+  representative_days: 2
+energy_price_forecast:
+  auction_enabled: true
+  chronos_database: outputs/chronos_soh_oct2025_aug2026/prices/chronos_forecasts.duckdb
+  settlement_enabled: false
+  artifacts: {}
+  seed: 17
+research_information:
+  pv_updates: latest
+  price_updates: latest
+realtime_scenarios:
+  dependence: raw
+  reduce_to: null
+degradation:
+  model: linear_soh
+  cost_eur_per_mwh_throughput: null
+  throughput_lifetime: null
+  assumptions: Illustrative LFP lifetime allocation; see docs/linear_soh_calibration.md.
+    Not a manufacturer guarantee or farm-specific calibration.
+  linear_soh:
+    calendar_loss_per_year: 0.01
+    cycle_life: 6000
+    reference_depth_of_discharge: 1.0
+    cycle_capacity_loss_at_reference_life: 0.17
+    end_of_life_soh: 0.8
+    calendar_year_seconds: 31557600.0
+    timezone: Europe/Rome
+    calibration_id: lfp_6000_full_cycles_17pct_plus_1pct_calendar_v1
+battery:
+  daily_cycle_limit_efc: 2.0
+  daily_cycle_timezone: Europe/Rome
+
+# Match the forecast request clocks: 11:45, 14:45, 21:45 and 09:45 local.
+market:
+  decision_buffer_minutes: 15.0
+continuous_participation_study:
+  enabled: true
+  candidate_auctions: [DA, IDA1, IDA2, IDA3]
+  required_auctions: [DA]
+  profiles: null
+  plots: true
+  sequential_all_auctions_baseline: true
+  perfect_pv_baseline: true
+  matched_pv_only: false
+
+chronos_soh_study:
+  farms: [1, 345, 901, 910]
+  forecast_config: configs/research/chronos2_direct_ida_gates_soh.yaml
+  source_catalog: data/api/market.duckdb
