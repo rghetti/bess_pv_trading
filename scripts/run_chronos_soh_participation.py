@@ -200,9 +200,18 @@ def save_farm_comparison(output, summaries, expected_days, plots):
         frames.append(frame)
     daily = pd.concat(frames, ignore_index=True)
     metrics = ["net_profit_eur", "auction_revenue_eur", "imbalance_cashflow_eur",
-               "absolute_imbalance_mwh", "curtailment_mwh", "degradation_eur"]
+               "absolute_imbalance_mwh", "curtailment_mwh", "pv_realized_energy_mwh",
+               "degradation_eur"]
     monthly = daily.groupby(["profile", "month"], as_index=False)[metrics].sum()
     totals = daily.groupby("profile", as_index=False)[metrics].sum().sort_values("net_profit_eur", ascending=False)
+    # Express imbalance and curtailed energy against the same realized PV production denominator.
+    production = totals["pv_realized_energy_mwh"].replace(0.0, np.nan)
+    totals["absolute_imbalance_pct_of_production"] = (
+        100.0 * totals["absolute_imbalance_mwh"] / production
+    )
+    totals["curtailment_pct_of_production"] = (
+        100.0 * totals["curtailment_mwh"] / production
+    )
     totals["delivery_days"] = len(expected_days)
     totals["final_soh"] = totals.profile.map(lambda name: summaries[name]["battery_health_summary"]["final_soh"])
     csv = output / "csv"
