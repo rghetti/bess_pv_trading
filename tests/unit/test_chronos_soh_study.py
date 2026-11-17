@@ -194,7 +194,7 @@ def test_farm_summary_distinguishes_monthly_and_whole_period(tmp_path):
     def day(label, profit):
         return {"delivery_day": label, "net_profit_eur": profit, "auction_revenue_eur": profit,
                 "imbalance_cashflow_eur": 0.0, "absolute_imbalance_mwh": 0.0,
-                "curtailment_mwh": 0.0, "degradation_eur": 0.0}
+                "curtailment_mwh": 0.0, "pv_realized_energy_mwh": 1.0, "degradation_eur": 0.0}
 
     summaries = {"DA": {"daily_kpis": [day("2025-10-31", 3), day("2025-11-01", 4)],
                          "battery_health_summary": {"final_soh": 0.99}}}

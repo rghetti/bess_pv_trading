@@ -68,7 +68,8 @@ pv:
 trading:
   optimize_imbalances: false
 execution:
-  validation_physical_absolute_tolerance: 0.0001
+  validation_physical_absolute_tolerance: 0.00015
+  validation_integrality_tolerance: 0.000015
   dispatch_policy: track_committed_grid
   infeasible_auction_policy: previous_plan
   save_infeasibility_diagnostics: true

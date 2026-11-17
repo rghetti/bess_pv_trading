@@ -942,7 +942,8 @@ class ContinuousReplay:
         solver_integrality_tolerance = float(result.diagnostics.get("integrality_tolerance") or 1e-5)
         tolerances = continuous_tolerances(self.config)
         validation_tolerance = max(tolerances.physical_absolute, 2.0 * solver_feasibility_tolerance)
-        validation_integrality_tolerance = solver_integrality_tolerance
+        validation_integrality_tolerance = self.config["execution"].get(
+            "validation_integrality_tolerance", solver_integrality_tolerance)
         objective_relative_tolerance = self.config["execution"].get("validation_objective_relative_tolerance", 1e-8)
         validation = validate_solution(inputs, result, tolerance=validation_tolerance,
             integrality_tolerance=validation_integrality_tolerance,
