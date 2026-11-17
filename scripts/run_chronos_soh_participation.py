@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +45,27 @@ def initialize_worker():
     signal.signal(signal.SIGTERM, interrupt_worker)
     from bess_pv_trading.parallel import configure_worker_threads
     configure_worker_threads(1, False)
+
+
+def stop_workers(pool, timeout=5):
+    """Stop active workers, escalating when native code delays signal handling."""
+    processes = tuple(pool._processes.values())
+    previous_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        # Give workers a bounded opportunity to record interrupted checkpoints.
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+        deadline = time.monotonic() + timeout
+        for process in processes:
+            process.join(max(0, deadline - time.monotonic()))
+        # Native solver calls can prevent Python from processing SIGTERM.
+        for process in processes:
+            if process.is_alive():
+                process.kill()
+        pool.shutdown(wait=True, cancel_futures=True)
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
 
 
 def cases_for(config):
@@ -383,9 +405,9 @@ def run_queue(batch, configs, plan, args):
         cache = Path(cache_name)
         pool = ProcessPoolExecutor(max_workers=args.workers, mp_context=multiprocessing.get_context("spawn"),
                                    initializer=initialize_worker)
-        futures = {pool.submit(prepare_farm, farm, config, cache / f"farm_{farm}.pkl", batch / f"farm_{farm}"):
-                   ("prepare", farm, None) for farm, config in configs.items()}
         try:
+            futures = {pool.submit(prepare_farm, farm, config, cache / f"farm_{farm}.pkl", batch / f"farm_{farm}"):
+                       ("prepare", farm, None) for farm, config in configs.items()}
             while futures:
                 done, _ = wait(futures, return_when=FIRST_COMPLETED)
                 for future in done:
@@ -413,9 +435,7 @@ def run_queue(batch, configs, plan, args):
         except BaseException as error:
             state["status"] = "interrupted" if isinstance(error, KeyboardInterrupt) else "failed"
             _atomic_json(manifest_path, state)
-            for process in tuple(pool._processes.values()):
-                process.terminate()
-            pool.shutdown(wait=True, cancel_futures=True)
+            stop_workers(pool)
             raise
         else:
             pool.shutdown(wait=True)
