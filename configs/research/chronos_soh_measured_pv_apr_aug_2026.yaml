@@ -14,6 +14,8 @@ continuous_optimization:
   ida3_next_day_horizon: false
   pin_tracker_forecast_replacement: true
   terminal_soc_scope: each_delivery_day
+  # Targets apply at the midnight ending each local delivery day.
+  terminal_soc_percent_by_month: {'04': 20.0, '05': 20.0, '06': 20.0, '07': 20.0, '08': 20.0}
   checkpoint_enabled: true
   validation_diagnostics: failures_only
   planning_modes:
@@ -71,6 +73,7 @@ trading:
   optimize_imbalances: false
 execution:
   validation_physical_absolute_tolerance: 0.00015
+  validation_battery_energy_balance_tolerance_mwh: 0.0002
   validation_integrality_tolerance: 0.000015
   dispatch_policy: track_committed_grid
   infeasible_auction_policy: previous_plan

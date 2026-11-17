@@ -62,6 +62,13 @@ class ContinuousAuction:
     event: object
 
 
+def _terminal_soc_for_delivery(config, degradation_mode, delivery_day):
+    """Resolve a local delivery day's end target, falling back to the default."""
+    target, minimum = relative_terminal_soc(config["state"], degradation_mode)
+    month = str(pd.Timestamp(delivery_day).month).zfill(2)
+    return config["continuous_optimization"].get("terminal_soc_percent_by_month", {}).get(month, target), minimum
+
+
 def _atomic_json(path, value):
     """Replace a complete checkpoint atomically on the same filesystem."""
     path = Path(path)
@@ -599,8 +606,8 @@ class ContinuousReplay:
         # Keep the legacy final-day scope unless a study explicitly requests
         # the same hard target for every auction delivery book.
         terminal_scope = self.config["continuous_optimization"].get("terminal_soc_scope", "final_replay_day")
-        configured_target_soc, configured_minimum_soc = relative_terminal_soc(
-            self.config["state"], self.aging.mode)
+        configured_target_soc, configured_minimum_soc = _terminal_soc_for_delivery(
+            self.config, self.aging.mode, day)
         terminal_soc = (configured_target_soc
             if terminal_scope == "each_delivery_day" or day == self.days[-1] else None)
         terminal = (self.prepared["terminal_energy_mwh"]
@@ -947,6 +954,8 @@ class ContinuousReplay:
         objective_relative_tolerance = self.config["execution"].get("validation_objective_relative_tolerance", 1e-8)
         validation = validate_solution(inputs, result, tolerance=validation_tolerance,
             integrality_tolerance=validation_integrality_tolerance,
+            battery_energy_balance_tolerance=self.config["execution"].get(
+                "validation_battery_energy_balance_tolerance_mwh", validation_tolerance),
             objective_relative_tolerance=objective_relative_tolerance,
             component_absolute_tolerance=tolerances.money_absolute_eur,
             component_relative_tolerance=tolerances.relative,
@@ -956,6 +965,8 @@ class ContinuousReplay:
             diagnostic["naumann_replay_command_projection"] = result.diagnostics["naumann_replay_command_projection"]
         diagnostic["solution_validation_tolerance"] = validation_tolerance
         diagnostic["solution_validation_integrality_tolerance"] = validation_integrality_tolerance
+        diagnostic["solution_validation_battery_energy_balance_tolerance_mwh"] = self.config["execution"].get(
+            "validation_battery_energy_balance_tolerance_mwh", validation_tolerance)
         diagnostic["solution_validation_objective_relative_tolerance"] = objective_relative_tolerance
         diagnostic["solution_validation_component_absolute_tolerance_eur"] = tolerances.money_absolute_eur
         diagnostic["solution_validation_component_relative_tolerance"] = tolerances.relative
@@ -1309,7 +1320,8 @@ class ContinuousReplay:
         if not self.resume or not saved_config.exists():
             write_json(saved_config, self.config)
         pd.DataFrame(self.forecast_inputs).to_csv(self.destination / "csv/pv_forecast_inputs.csv", index=False)
-        final_target_soc, final_minimum_soc = relative_terminal_soc(self.config["state"], self.aging.mode)
+        final_target_soc, final_minimum_soc = _terminal_soc_for_delivery(
+            self.config, self.aging.mode, self.days[-1])
         final_capacity = (self.plant.battery.capacity_mwh * self.state.battery_health.committed_soh
             if self.aging.mode in {"naumann_lfp", "linear_soh"} else self.plant.battery.capacity_mwh)
         final_target = (self.prepared["terminal_energy_mwh"] if final_target_soc is None

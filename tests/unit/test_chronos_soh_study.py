@@ -17,6 +17,17 @@ from scripts import pin_replay_market_database as pinning
 from scripts.run_chronos_soh_participation import case_config, cases_for
 
 
+def test_monthly_soc_uses_delivery_day_and_preserves_default():
+    """The first April delivery ends at 20%, while March retains the default."""
+    from bess_pv_trading.simulation.continuous import _terminal_soc_for_delivery
+
+    config = load_config("configs/research/chronos_soh_curated_pv_apr_aug_2026.yaml")
+    assert _terminal_soc_for_delivery(config, "linear_soh", "2026-03-31")[0] == 50
+    assert _terminal_soc_for_delivery(config, "linear_soh", "2026-04-01")[0] == 20
+    assert _terminal_soc_for_delivery(config, "linear_soh", "2026-08-28")[0] == 20
+    assert _terminal_soc_for_delivery(config, "linear_soh", "2026-09-01")[0] == 50
+
+
 def make_database(path):
     """Build two vintages across the repeated autumn local hour."""
     starts = pd.to_datetime(["2025-10-26T00:00:00Z", "2025-10-26T01:00:00Z"], utc=True)

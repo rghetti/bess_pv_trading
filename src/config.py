@@ -229,6 +229,22 @@ def validate_continuous_optimization(config: dict[str, Any], *, require_dates: b
     target_scope = section.get("terminal_soc_scope", "final_replay_day")
     if target_scope not in ("final_replay_day", "each_delivery_day"):
         raise ConfigurationError("continuous_optimization.terminal_soc_scope must be final_replay_day or each_delivery_day")
+    monthly_targets = section.get("terminal_soc_percent_by_month", {})
+    if not isinstance(monthly_targets, dict):
+        raise ConfigurationError("terminal_soc_percent_by_month must map month strings to SOC percentages")
+    for month, value in monthly_targets.items():
+        if (not isinstance(month, str) or month not in {f"{m:02d}" for m in range(1, 13)}
+                or isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or not 0 <= value <= 100):
+            raise ConfigurationError("Invalid month or value in terminal_soc_percent_by_month")
+    if monthly_targets:
+        state = config.get("state", {})
+        if (config.get("degradation", {}).get("model") not in {"linear_soh", "naumann_lfp"}
+                or state.get("terminal_soc_basis", state.get("initial_soc_basis")) != "available_capacity"
+                or "terminal_target_mwh" in state or state.get("terminal_soc_percent") is None
+                or section.get("ida3_next_day_horizon", False)
+                or config.get("execution", {}).get("dispatch_policy", "track_committed_grid") != "track_committed_grid"):
+            raise ConfigurationError("Monthly SOC targets require available-capacity health, grid tracking, and a single-day horizon")
     if (target_scope == "each_delivery_day"
             and config.get("state", {}).get("terminal_soc_percent") is None
             and config.get("state", {}).get("terminal_soc_min_percent") is None):
@@ -374,13 +390,13 @@ def validate_config(config: dict[str, Any]) -> None:
             or not math.isfinite(relative_tolerance) or relative_tolerance < 0):
         raise ConfigurationError("execution.validation_objective_relative_tolerance must be finite and nonnegative")
     # These optional reporting and validation tolerances do not alter saved defaults.
-    for name in ("validation_physical_absolute_tolerance", "validation_integrality_tolerance", "validation_money_absolute_tolerance_eur",
+    for name in ("validation_physical_absolute_tolerance", "validation_integrality_tolerance", "validation_battery_energy_balance_tolerance_mwh", "validation_money_absolute_tolerance_eur",
                  "validation_relative_tolerance"):
         if name in execution:
             value = execution[name]
             if (isinstance(value, bool) or not isinstance(value, (int, float))
                     or not math.isfinite(value) or value < 0
-                    or (name in {"validation_physical_absolute_tolerance", "validation_integrality_tolerance"} and value == 0)):
+                    or (name in {"validation_physical_absolute_tolerance", "validation_integrality_tolerance", "validation_battery_energy_balance_tolerance_mwh"} and value == 0)):
                 raise ConfigurationError(f"execution.{name} must be finite and nonnegative")
     from .participation import auction_subset, participation_profiles
     # Enforce the input contract: gme_oracle_experiment.auction_planning_mode must be integrated or current_auction_only.

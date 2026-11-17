@@ -209,6 +209,25 @@ def test_numerical_validator_detects_independent_tampering_and_signed_settlement
     assert component["imbalance_penalty"][0] == pytest.approx(3.5)
 
 
+def test_energy_balance_tolerance_does_not_relax_other_physical_checks():
+    """The dedicated allowance applies only to the battery recurrence."""
+    inputs = example_inputs()
+    arrays = {"charge_mw": np.zeros((1, 1)), "discharge_mw": np.zeros((1, 1)),
+              "mode_charge": np.zeros((1, 1)), "curtailment_mw": np.zeros((1, 1)),
+              "pv_injection_mw": np.ones((1, 1)), "grid_mw": np.ones((1, 1)),
+              "energy_mwh": np.array([[0.0, 0.00017]]), "net_position_mwh": np.ones((1, 1)),
+              "imbalance_mwh": np.zeros((1, 1)), "imbalance_positive_mwh": np.zeros((1, 1)),
+              "imbalance_negative_mwh": np.zeros((1, 1))}
+    result = OptimizationResult("optimal", True, 100, arrays, {("DA", "root", "t0"): 1})
+    strict = validate_solution(inputs, result, tolerance=0.00015)
+    assert any("battery_energy_balance" in value for value in strict.violations)
+    relaxed = validate_solution(inputs, result, tolerance=0.00015, battery_energy_balance_tolerance=0.0002)
+    assert not any("battery_energy_balance" in value for value in relaxed.violations)
+    arrays["grid_mw"] = np.array([[0.99]])
+    assert not validate_solution(inputs, result, tolerance=0.00015,
+                                 battery_energy_balance_tolerance=0.0002).valid
+
+
 def test_aging_accounting_is_carried_without_reset_or_double_booking():
     inputs = example_inputs(battery=configured_battery())
     inputs = replace(inputs, state=replace(inputs.state, cumulative_throughput_mwh=12, cumulative_degradation_eur=30), degradation=DegradationSettings(2))

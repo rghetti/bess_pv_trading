@@ -82,16 +82,20 @@ def validate_solution(inputs: OptimizationInput, result: OptimizationResult, tol
                       objective_relative_tolerance: float = 0.0,
                       component_absolute_tolerance: float | None = None,
                       component_relative_tolerance: float = 0.0,
-                      allow_reported_objective_warning: bool = False) -> ValidationReport:
+                      allow_reported_objective_warning: bool = False,
+                      battery_energy_balance_tolerance: float | None = None) -> ValidationReport:
     """Recompute balances, signs, sharing and accounting independently of Gurobi."""
     # When `integrality_tolerance is None`, set `integrality_tolerance` using `tolerance`.
     if integrality_tolerance is None:
         integrality_tolerance = tolerance
+    if battery_energy_balance_tolerance is None:
+        battery_energy_balance_tolerance = tolerance
     if component_absolute_tolerance is None:
         component_absolute_tolerance = tolerance
     # Enforce the input contract: Validation tolerances must be finite and positive.
     if (not np.isfinite(tolerance) or tolerance <= 0
             or not np.isfinite(integrality_tolerance) or integrality_tolerance <= 0
+            or not np.isfinite(battery_energy_balance_tolerance) or battery_energy_balance_tolerance <= 0
             or not np.isfinite(objective_relative_tolerance) or objective_relative_tolerance < 0
             or not np.isfinite(component_absolute_tolerance) or component_absolute_tolerance < 0
             or not np.isfinite(component_relative_tolerance) or component_relative_tolerance < 0):
@@ -448,6 +452,8 @@ def validate_solution(inputs: OptimizationInput, result: OptimizationResult, tol
     objective_tolerance = component_absolute_tolerance + objective_relative_tolerance * objective_scale
     def allowed_error(name):
         """Use the solver's distinct binary tolerance only on discrete residuals."""
+        if name.startswith("battery_energy_balance_mwh_s"):
+            return battery_energy_balance_tolerance
         if name == "expected_objective_eur":
             return objective_tolerance
         discrete = (name == "mode_integrality" or name in {"mode_lower", "mode_upper"}
