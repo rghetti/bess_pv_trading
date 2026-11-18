@@ -290,12 +290,19 @@ def summarize(batch, configs, farm_inputs, results):
             summary = document["summary"]
             available[name] = summary
             components = summary["components"]
+            # Use the same realized-production denominator as the farm comparison.
+            production = sum(day["pv_realized_energy_mwh"] for day in summary["daily_kpis"])
+            imbalance_pct = 100.0 * summary["absolute_imbalance_mwh"] / production if production > 0 else None
+            curtailment_pct = 100.0 * summary["curtailment_mwh"] / production if production > 0 else None
             rows.append({"farm": farm, "case": name, "price_information": "perfect" if oracle else "chronos2_median",
                          "days": summary["delivery_days"], "net_profit_eur": summary["net_profit_eur"],
                          "auction_revenue_eur": components["auction_revenue_eur"],
                          "imbalance_cashflow_eur": components["imbalance_cashflow_eur"],
                          "absolute_imbalance_mwh": summary["absolute_imbalance_mwh"],
                          "curtailment_mwh": summary["curtailment_mwh"],
+                         "pv_realized_energy_mwh": production,
+                         "absolute_imbalance_pct_of_production": imbalance_pct,
+                         "curtailment_pct_of_production": curtailment_pct,
                          "degradation_eur": components["degradation_eur"],
                          "throughput_mwh": summary["throughput_mwh"],
                          "final_soh": summary["battery_health_summary"]["final_soh"],
@@ -310,12 +317,14 @@ def summarize(batch, configs, farm_inputs, results):
              "Forecast cases use gate-specific Chronos medians and latest eligible reviewed PV forecasts. "
              "When enabled, the perfect reference uses realized PV and realized prices. PV models and latest market-data revisions "
              "are retrospective; cancellation exclusions and the linear-SOH calibration are study assumptions.", "",
-             "| Farm | Case | Days | Net profit EUR | Auction revenue EUR | Imbalance EUR | Absolute imbalance MWh | Curtailment MWh | Wear EUR | Final SOH |",
-             "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+             "| Farm | Case | Days | Net profit EUR | Auction revenue EUR | Imbalance EUR | Absolute imbalance MWh | Imbalance % of PV | Curtailment MWh | Curtailment % of PV | PV production MWh | Wear EUR | Final SOH |",
+             "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for row in rows:
+        imbalance_pct = f"{row['absolute_imbalance_pct_of_production']:.2f}%" if row['absolute_imbalance_pct_of_production'] is not None else "N/A"
+        curtailment_pct = f"{row['curtailment_pct_of_production']:.2f}%" if row['curtailment_pct_of_production'] is not None else "N/A"
         lines.append(f"| {row['farm']} | {row['case']} | {row['days']} | {row['net_profit_eur']:.2f} | "
                      f"{row['auction_revenue_eur']:.2f} | {row['imbalance_cashflow_eur']:.2f} | "
-                     f"{row['absolute_imbalance_mwh']:.3f} | {row['curtailment_mwh']:.3f} | {row['degradation_eur']:.2f} | {row['final_soh']:.5f} |")
+                     f"{row['absolute_imbalance_mwh']:.3f} | {imbalance_pct} | {row['curtailment_mwh']:.3f} | {curtailment_pct} | {row['pv_realized_energy_mwh']:.3f} | {row['degradation_eur']:.2f} | {row['final_soh']:.5f} |")
     (batch / "summary.md").write_text("\n".join(lines) + "\n")
 
 
