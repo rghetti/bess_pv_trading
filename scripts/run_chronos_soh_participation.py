@@ -69,12 +69,15 @@ def stop_workers(pool, timeout=5):
 
 
 def cases_for(config):
-    """List eight DA-containing profiles and the two independent references."""
+    """List configured profiles and explicitly enabled reference cases."""
     profiles = participation_profiles(config["continuous_participation_study"])
     cases = [(profile_id(profile), profile, "integrated", False) for profile in profiles]
     all_auctions = ("DA", "IDA1", "IDA2", "IDA3")
-    cases.extend([("sequential_all_auctions", all_auctions, "current_auction_only", False),
-                  ("perfect_pv_prices_all_auctions", all_auctions, "perfect_pv", True)])
+    study = config["continuous_participation_study"]
+    if study.get("sequential_all_auctions_baseline", True):
+        cases.append(("sequential_all_auctions", all_auctions, "current_auction_only", False))
+    if study.get("perfect_pv_baseline", True):
+        cases.append(("perfect_pv_prices_all_auctions", all_auctions, "perfect_pv", True))
     return cases
 
 
@@ -305,7 +308,7 @@ def summarize(batch, configs, farm_inputs, results):
     lines = ["# Chronos-2 and shrinking-SOH participation replay", "",
              f"Completed trajectories: {len(rows)} of {sum(len(cases_for(config)) for config in configs.values())}.", "",
              "Forecast cases use gate-specific Chronos medians and latest eligible reviewed PV forecasts. "
-             "The perfect reference uses realized PV and realized prices. PV models and latest market-data revisions "
+             "When enabled, the perfect reference uses realized PV and realized prices. PV models and latest market-data revisions "
              "are retrospective; cancellation exclusions and the linear-SOH calibration are study assumptions.", "",
              "| Farm | Case | Days | Net profit EUR | Auction revenue EUR | Imbalance EUR | Absolute imbalance MWh | Curtailment MWh | Wear EUR | Final SOH |",
              "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
@@ -329,7 +332,7 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.run_id):
         parser.error("run-id must contain letters, numbers, periods, underscores or hyphens")
-    if not 1 <= args.workers <= 48 or args.threads_per_solve < 1:
+    if args.workers < 1 or args.threads_per_solve < 1:
         parser.error("workers and solver threads must be positive")
     if args.resume and not args.run:
         parser.error("--resume requires --run")
