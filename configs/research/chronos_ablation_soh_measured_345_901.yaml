@@ -163,8 +163,8 @@ continuous_participation_study:
   required_auctions: [DA]
   profiles: null
   plots: true
-  sequential_all_auctions_baseline: false
-  perfect_pv_baseline: false
+  sequential_all_auctions_baseline: true
+  perfect_pv_baseline: true
   matched_pv_only: false
 
 chronos_soh_study:
