@@ -74,6 +74,7 @@ def _financial_dispatch(config, dispatch):
     frame["delivery_day"] = frame.delivery_day.astype(str)
     if not frame.start.dt.tz_convert(timezone).dt.strftime("%Y-%m-%d").eq(frame.delivery_day).all():
         raise ValueError("Continuous delivery dates must follow the configured local market timezone")
+    required.update({"xbid_cashflow_eur", "xbid_fee_eur"} & set(frame))
     numeric = sorted(required - {"interval_id", "start", "end", "delivery_day"})
     frame[numeric] = frame[numeric].apply(pd.to_numeric, errors="raise")
     if not np.isfinite(frame[numeric].to_numpy(float)).all():
@@ -89,13 +90,14 @@ def _financial_dispatch(config, dispatch):
         frame["illustrative_imbalance_penalty_eur"] = 0.0
     if not np.isfinite(frame.imbalance_penalty_eur).all():
         raise ValueError("Continuous imbalance penalties must be finite")
-    frame["net_profit_eur"] = (frame.auction_revenue_eur + frame.imbalance_cashflow_eur
+    trading_cash = frame.auction_revenue_eur + frame.get("xbid_cashflow_eur", 0.0)
+    frame["net_profit_eur"] = (trading_cash + frame.imbalance_cashflow_eur
         - frame.degradation_eur - frame.import_fee_eur - frame.transaction_fee_eur
         - frame.imbalance_penalty_eur)
     frame["cumulative_net_profit_eur"] = frame.net_profit_eur.cumsum()
     if "battery_soh_end" in frame:
         frame["noncash_degradation_cost_eur"] = frame.degradation_eur
-        frame["realized_market_cashflow_eur"] = (frame.auction_revenue_eur
+        frame["realized_market_cashflow_eur"] = (trading_cash
             + frame.imbalance_cashflow_eur - frame.import_fee_eur - frame.transaction_fee_eur)
     return frame
 
@@ -202,7 +204,7 @@ def _daily_kpis(config, strategy, frame, solves, initial_expected):
             "import_fee_eur", "transaction_fee_eur", "imbalance_penalty_eur",
             "illustrative_imbalance_penalty_eur")})
         # Expose executed component losses alongside the model-independent wear total.
-        for column in ("calendar_capacity_loss_fraction", "cycle_capacity_loss_fraction",
+        for column in ("xbid_cashflow_eur", "xbid_fee_eur", "calendar_capacity_loss_fraction", "cycle_capacity_loss_fraction",
                        "calendar_degradation_eur", "cycle_degradation_eur"):
             if column in daily:
                 row[column] = float(daily[column].sum())
@@ -479,15 +481,21 @@ def save_continuous_strategy_outputs(config, destination, strategy, dispatch, pl
     initial_expected = extra.pop("initial_expected_profit_by_day", {})
     tolerances = continuous_tolerances(config)
     if ledger:
-        for interval_column, ledger_column in (("auction_revenue_eur", "cashflow_eur"),
-                ("transaction_fee_eur", "transaction_fee_eur")):
-            expected = sum(float(row.get(ledger_column, 0.0)) for row in ledger)
-            if not tolerances.close(frame[interval_column].sum(), expected, monetary=True):
+        # Auction and XBID receipts have separate delivery ledgers. The fee total spans both.
+        cash_groups = [("auction_revenue_eur", "cashflow_eur", [r for r in ledger if r.get("auction") != "XBID"]),
+                       ("transaction_fee_eur", "transaction_fee_eur", ledger)]
+        if "xbid_cashflow_eur" in frame:
+            fills = [row for row in ledger if row.get("auction") == "XBID"]
+            cash_groups.append(("xbid_cashflow_eur", "cashflow_eur", fills))
+        for interval_column, ledger_column, selected in cash_groups:
+            booked = {}
+            for row in selected:
+                day = str(row["delivery_day"])
+                booked[day] = booked.get(day, 0.0) + float(row.get(ledger_column, 0.0))
+            if not tolerances.close(frame[interval_column].sum(), sum(booked.values()), monetary=True):
                 raise ValueError(f"Continuous {interval_column} does not reconcile with submitted trade ledger")
             for day, executed in frame.groupby("delivery_day", sort=False):
-                booked = sum(float(row.get(ledger_column, 0.0)) for row in ledger
-                    if str(row.get("delivery_day")) == day)
-                if not tolerances.close(executed[interval_column].sum(), booked, monetary=True):
+                if not tolerances.close(executed[interval_column].sum(), booked.get(day, 0.0), monetary=True):
                     raise ValueError(f"Continuous {interval_column} does not reconcile by delivery day {day}")
     daily = _daily_kpis(config, strategy, frame, solves, initial_expected)
     category = "perfect_pv_reference" if strategy == "perfect_pv" else "replay"
@@ -506,6 +514,7 @@ def save_continuous_strategy_outputs(config, destination, strategy, dispatch, pl
     components = {key: float(daily[key].sum()) for key in (
         "auction_revenue_eur", "imbalance_cashflow_eur", "degradation_eur", "import_fee_eur",
         "transaction_fee_eur", "imbalance_penalty_eur", "illustrative_imbalance_penalty_eur")}
+    components.update({key: float(daily[key].sum()) for key in ("xbid_cashflow_eur", "xbid_fee_eur") if key in daily})
     profits = daily.net_profit_eur.to_numpy(float)
     summary = {**extra, "strategy": strategy, "output_dir": str(destination),
         "delivery_days": len(daily), "interval_count": len(frame),

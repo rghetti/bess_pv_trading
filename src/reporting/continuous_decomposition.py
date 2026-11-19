@@ -19,7 +19,7 @@ def continuous_daily_decomposition(config, dispatch, ledger, days_data):
     trades = pd.DataFrame(ledger)
     if trades.empty:
         trades = pd.DataFrame(columns=["interval_id", "auction", "quantity_mwh", "cashflow_eur", "price_eur_per_mwh"])
-    if not set(trades.auction).issubset(AUCTIONS):
+    if not set(trades.auction).issubset((*AUCTIONS, "XBID")):
         raise ValueError("Unknown auction in continuous ledger")
     if not set(trades.interval_id).issubset(set(frame.interval_id)):
         raise ValueError("Ledger contains products outside the execution grid")
@@ -32,8 +32,8 @@ def continuous_daily_decomposition(config, dispatch, ledger, days_data):
         cash = by_product.cashflow_eur.sum().reindex(product_ids, fill_value=0).to_numpy(float)
         if not tolerances.close(quantities, daily.net_position_mwh).all():
             raise ValueError(f"Ledger quantities do not reconcile on {day}")
-        if not tolerances.close(cash, daily.auction_revenue_eur, monetary=True).all():
-            raise ValueError(f"Ledger auction cash flow does not reconcile on {day}")
+        if not tolerances.close(cash, daily.auction_revenue_eur + daily.get("xbid_cashflow_eur", 0.0), monetary=True).all():
+            raise ValueError(f"Ledger trading cash flow does not reconcile on {day}")
         if len(product_trades) and not tolerances.close(product_trades.cashflow_eur,
                 product_trades.quantity_mwh * product_trades.price_eur_per_mwh, monetary=True).all():
             raise ValueError(f"Ledger price and quantity do not reconcile on {day}")
@@ -48,6 +48,8 @@ def continuous_daily_decomposition(config, dispatch, ledger, days_data):
                "gross_traded_mwh": purchased + sold, "offsetting_mwh": offsets}
         for auction in AUCTIONS:
             row[f"auction_revenue_{auction.lower()}_eur"] = float(product_trades.loc[product_trades.auction.eq(auction), "cashflow_eur"].sum())
+        if "xbid_cashflow_eur" in daily:
+            row["xbid_cashflow_eur"] = float(daily.xbid_cashflow_eur.sum())
         da = days_data[day]["prices"].get("DA")
         if da is None:
             row.update(da_reference_value_eur=np.nan, inter_auction_spread_revenue_eur=np.nan,

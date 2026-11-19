@@ -174,9 +174,16 @@ class ContinuousReplay:
         self.numerical_tolerances = continuous_tolerances(config)
         self.dispatch_policy = config["execution"].get("dispatch_policy", "track_committed_grid")
         self.realtime = RealtimeControl(self) if self.dispatch_policy in MPC_POLICIES | {CAUSAL_TRACKER} else None
+        self.xbid = None
+        if config.get("xbid", {}).get("enabled", False):
+            from .xbid_control import XbidControl
+            self.xbid = XbidControl(self)
         self.config_fingerprint = config_fingerprint or _configuration_fingerprint(config)
         self.identity = {"policy_version": CONTINUOUS_POLICY_VERSION + ("-mpc-v2-provisional-ida3" if self.realtime else ""), "strategy": strategy,
             "config_fingerprint": self.config_fingerprint, "input_fingerprint": prepared["input_fingerprint"]}
+        if self.xbid is not None:
+            self.identity["policy_version"] += "-xbid-advisory-v1"
+            self.identity["xbid_fingerprint"] = self.xbid.pool.fingerprint
         # Existing modes retain their checkpoint identity; health adds new state
         # and therefore cannot resume a legacy replay under its old policy.
         if self.aging.mode in {"naumann_lfp", "linear_soh"}:
@@ -266,6 +273,8 @@ class ContinuousReplay:
                      "plan_snapshots", "solves", "projections", "event_trace", "publications",
                      "forecast_inputs", "initial_expectations", "initial_revenues"):
             setattr(self, name, checkpoint[name])
+        if self.xbid is not None:
+            self.xbid.restore(checkpoint["xbid"])
         self.cursor = checkpoint["event_cursor"]
         if self.realtime is not None:
             self.realtime.state = MpcControllerState(**checkpoint["mpc_state"])
@@ -294,12 +303,15 @@ class ContinuousReplay:
             checkpoint["mpc_state"] = asdict(self.realtime.state)
             if self.realtime.horizon_history_mode == "daily_parquet":
                 checkpoint["mpc_history_archives"] = self.realtime.history_archives
+        if self.xbid is not None:
+            checkpoint["xbid"] = self.xbid.checkpoint()
         _atomic_json(self.destination / "json/checkpoint.json", checkpoint)
 
     def _position(self, product):
         """Unpriced submitted quantities are already binding commitments."""
         day = self.day_for_product[product]
-        return sum(offer.get(product, 0.0) for offer in self.submitted[day].values())
+        auction_mwh = sum(offer.get(product, 0.0) for offer in self.submitted[day].values())
+        return auction_mwh + self.xbid.positions.get(product, 0.0) if self.xbid is not None else auction_mwh
 
     def _commands(self, product):
         """Return the retained physical policy and immutable grid target."""
@@ -1116,6 +1128,8 @@ class ContinuousReplay:
                 numerical_tolerance=self.numerical_tolerances.physical_absolute)
             detail = {**detail, "soc_end_mwh": projected.energy_mwh}
         self.pending[product] = {"commands": commands, "detail": dict(detail), "policy": policy, "target": target}
+        if self.xbid is not None:
+            self.xbid.correct(event.payload, event.at)
 
     def _observe(self, event):
         """Advance actual physical state with realized interval-average production."""
@@ -1247,14 +1261,24 @@ class ContinuousReplay:
             pd.DataFrame(context_ledger).to_csv(self.destination / "csv/context_accepted_trades.csv", index=False)
             ledger = [row for row in ledger if row["delivery_day"] in self.days]
         revenue, fees = {}, {}
+        xbid_cash, xbid_fees = {}, {}
         # Reconcile the global ledger and allocate increments to delivery products for each `row` in `ledger`.
         for row in ledger:
             product = row["interval_id"]
-            revenue[product] = revenue.get(product, 0.0) + row["cashflow_eur"]
+            if row["auction"] == "XBID":
+                xbid_cash[product] = xbid_cash.get(product, 0.0) + row["cashflow_eur"]
+                xbid_fees[product] = xbid_fees.get(product, 0.0) + row["transaction_fee_eur"]
+            else:
+                revenue[product] = revenue.get(product, 0.0) + row["cashflow_eur"]
             fees[product] = fees.get(product, 0.0) + row["transaction_fee_eur"]
         dispatch = pd.DataFrame([self.records[product] for product in self.grid.interval_ids])
         dispatch["auction_revenue_eur"] = dispatch.interval_id.map(revenue).fillna(0.0)
         dispatch["transaction_fee_eur"] = dispatch.interval_id.map(fees).fillna(0.0)
+        if self.xbid is not None:
+            dispatch["xbid_cashflow_eur"] = dispatch.interval_id.map(xbid_cash).fillna(0.0)
+            dispatch["xbid_fee_eur"] = dispatch.interval_id.map(xbid_fees).fillna(0.0)
+            dispatch["xbid_position_mwh"] = dispatch.interval_id.map(self.xbid.positions).fillna(0.0)
+            dispatch["auction_position_mwh"] = dispatch.net_position_mwh - dispatch.xbid_position_mwh
         return dispatch, ledger, fee_summary
 
     def run(self):
@@ -1307,6 +1331,8 @@ class ContinuousReplay:
         # so they are also available if a later reporting step fails.
         self._save_attempts(force=True)
         dispatch, ledger, fees = self._final_dispatch_and_ledger()
+        if self.xbid is not None:
+            self.xbid.save(self.destination)
         plans = [row for day in self.days for snapshot in self.plan_snapshots[day].values() for row in snapshot]
         context_plans = [row for day in self.context_days
                          for snapshot in self.plan_snapshots[day].values() for row in snapshot]

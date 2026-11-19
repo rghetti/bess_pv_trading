@@ -122,6 +122,7 @@ class BatteryParameters:
     # Daily EFC cap uses AC-side charge plus discharge and daily available capacity.
     daily_cycle_limit_efc: float | None = None
     daily_cycle_timezone: str = "Europe/Rome"
+    daily_cycle_limit_scope: str = "planning_and_execution"
 
     def __post_init__(self) -> None:
         # Check battery capacity, power, minimum energy and self-discharge together.
@@ -133,6 +134,8 @@ class BatteryParameters:
         # Enforce the input contract: Hourly self discharge must be below one.
         if self.self_discharge_per_hour >= 1:
             raise ValueError("Hourly self discharge must be below one")
+        if self.daily_cycle_limit_scope not in {"planning_and_execution", "auction_only"}:
+            raise ValueError("Unknown daily cycle limit scope")
         if self.daily_cycle_limit_efc is not None:
             finite_nonnegative(self.daily_cycle_limit_efc, "daily cycle limit")
             if self.capacity_mwh <= 0:

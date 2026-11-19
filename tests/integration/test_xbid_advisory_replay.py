@@ -1,0 +1,100 @@
+"""A zero-liquidity advisory runs full event, checkpoint, reporting and settlement paths."""
+
+from copy import deepcopy
+import json
+
+import duckdb
+import pandas as pd
+import pytest
+
+from test_continuous import continuous_config
+from test_realtime_continuous import mpc_prepared
+from bess_pv_trading.simulation.continuous import ContinuousReplay
+
+
+def test_zero_liquidity_replay_matches_greedy_and_resumes(tmp_path, continuous_config):
+    config = continuous_config
+    config["execution"]["dispatch_policy"] = "track_committed_grid"
+    config["realtime_mpc"] = {"first_interval_priority": "weighted", "first_interval_weight": 25,
+                              "terminal_inventory_mode": "soft_target", "current_pv_information": "forecast"}
+    prepared = mpc_prepared(config, one_day=True)
+    auction_provider = prepared["forecast_provider"]
+    def updated_provider(cutoff, starts):
+        # A new forecast after DA submission generates executable surplus-sale requests.
+        bundle = auction_provider(cutoff, starts)
+        if cutoff >= prepared["full_grid"].starts[0]:
+            daylight = pd.DatetimeIndex(starts).tz_convert("Europe/Rome").hour
+            bundle.values.loc[(daylight >= 10) & (daylight < 15), "pv_ac_mw"] = 2.0
+        return bundle
+
+    prepared["forecast_provider"] = updated_provider
+    path = tmp_path / "empty_market.duckdb"
+    with duckdb.connect(str(path)) as connection:
+        connection.execute("CREATE TABLE source_file_days(kind VARCHAR, file_day DATE)")
+        connection.execute("INSERT INTO source_file_days VALUES ('electricity', ?)", [prepared["days"][0]])
+        connection.execute("""CREATE TABLE xbid_accepted_offers(delivery_day DATE, product_code VARCHAR,
+            product_start_utc TIMESTAMPTZ, event_time_utc TIMESTAMPTZ, market VARCHAR,
+            price_eur_per_mwh DOUBLE, quantity DOUBLE, side VARCHAR, offer_id VARCHAR, source_id VARCHAR)""")
+    for row in prepared["days_data"].values():
+        row["schedule"] = tuple(auction for auction in row["schedule"] if auction.auction == "DA")
+    baseline = ContinuousReplay(config, prepared, "integrated", tmp_path / "baseline")
+    plain = baseline.run()
+    with_xbid = deepcopy(config)
+    with_xbid["xbid"] = {"enabled": True, "seed": 72, "horizon_minutes": 120, "database": str(path)}
+    directory = tmp_path / "advisory"
+    treated = ContinuousReplay(with_xbid, prepared, "integrated", directory)
+    active = treated.run()
+    orders = pd.read_csv(directory / "csv/xbid_requests.csv")
+    assert len(orders) and orders.filled_mwh.eq(0).all()
+    assert orders.requested_mwh.abs().max() > 0
+    assert baseline.market == treated.market
+    assert plain["net_profit_eur"] == pytest.approx(active["net_profit_eur"])
+    assert baseline.state == treated.state
+    assert baseline.records == treated.records
+    assert not treated.xbid.fills
+    assert treated.xbid.pool.fingerprint == json.loads((directory / "json/replay_identity.json").read_text())["xbid_fingerprint"]
+
+    restored = ContinuousReplay(with_xbid, prepared, "integrated", directory, resume=True)
+    assert len(restored.xbid.requests) == len(orders)
+    resumed = restored.run()
+    assert resumed["net_profit_eur"] == pytest.approx(active["net_profit_eur"])
+    assert restored.market == treated.market
+
+    # Add one historical opposing leg just before a known nonzero request. No earlier
+    # decision can see it. With one lot the effect remains independently reconcilable.
+    from bess_pv_trading.simulation.xbid_market import market_phase
+    for order in orders.loc[orders.requested_mwh.ne(0)].itertuples():
+        at = pd.Timestamp(order.cutoff_utc)
+        start = pd.Timestamp(order.delivery_start_utc)
+        phase = market_phase(at, start)
+        earlier = at - pd.Timedelta(seconds=1)
+        if earlier >= phase[1]:
+            break
+    else:
+        pytest.fail("The synthetic revised forecast generated no active-phase counterparty")
+    day = prepared["days"][0]
+    product_code = day.replace("-", "") + "-H1-QH1-NORD"
+    side = "buy" if order.requested_mwh > 0 else "sell"
+    with duckdb.connect(str(path)) as connection:
+        connection.execute("INSERT INTO xbid_accepted_offers VALUES (?, ?, ?, ?, 'MI-XBID', 42, 0.1, ?, 'A', 's.zip')",
+                           [day, product_code, start, earlier, side])
+    with pytest.raises(ValueError, match="different configuration, inputs or policy"):
+        ContinuousReplay(with_xbid, prepared, "integrated", directory, resume=True)
+    directory = tmp_path / "one-lot"
+    one_lot = ContinuousReplay(with_xbid, prepared, "integrated", directory)
+    one_lot.run()
+    filled, = one_lot.xbid.fills
+    quantity = filled["signed_mwh"]
+    assert abs(quantity) == pytest.approx(.025)
+    assert filled["cutoff_utc"] == order.cutoff_utc
+    dispatch = pd.read_csv(directory / "csv/realized_dispatch.csv").set_index("interval_id")
+    product = dispatch.loc[order.interval_id]
+    assert product.xbid_position_mwh == pytest.approx(quantity)
+    assert product.xbid_cashflow_eur == pytest.approx(42 * quantity)
+    assert product.net_position_mwh == pytest.approx(product.auction_position_mwh + quantity)
+    assert product.grid_target_mw == pytest.approx(product.net_position_mwh / .25)
+    assert product.imbalance_mwh == pytest.approx(product.grid_mw * .25 - product.net_position_mwh)
+    assert product.xbid_fee_eur == pytest.approx(abs(quantity) * .01)
+    renewed = ContinuousReplay(with_xbid, prepared, "integrated", directory, resume=True)
+    assert renewed.xbid.positions == one_lot.xbid.positions
+    assert renewed.xbid.pool.checkpoint() == one_lot.xbid.pool.checkpoint()

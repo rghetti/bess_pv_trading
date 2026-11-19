@@ -315,3 +315,22 @@ def test_revenue_decomposition_reconciles_signed_spreads_and_physical_allocation
     missing = continuous_daily_decomposition(config, frame, ledger, data).iloc[0]
     assert not missing.da_reference_available
     assert np.isnan(missing.da_reference_value_eur)
+
+
+def test_continuous_report_attributes_xbid_cash_separately(report_inputs, tmp_path):
+    config, frame, solves, ledger = report_inputs
+    frame["xbid_cashflow_eur"] = 0.
+    frame.loc[0, "xbid_cashflow_eur"] = -3.
+    frame["xbid_fee_eur"] = 0.
+    frame.loc[0, "xbid_fee_eur"] = .01
+    frame.loc[0, "transaction_fee_eur"] += .01
+    ledger.append({"auction": "XBID", "interval_id": frame.interval_id.iloc[0],
+                   "delivery_day": frame.delivery_day.iloc[0], "cashflow_eur": -3.,
+                   "transaction_fee_eur": .01, "submission_time":frame.start.iloc[0] - pd.Timedelta(hours=1)})
+    summary = save_continuous_strategy_outputs(config, tmp_path, "integrated", frame,
+        pd.DataFrame(), ledger, solves, [], {})
+    assert summary["components"]["auction_revenue_eur"] == pytest.approx(frame.auction_revenue_eur.sum())
+    assert summary["components"]["xbid_cashflow_eur"] == -3.
+    expected = (frame.auction_revenue_eur + frame.xbid_cashflow_eur + frame.imbalance_cashflow_eur
+                - frame.degradation_eur - frame.transaction_fee_eur).sum()
+    assert summary["net_profit_eur"] == pytest.approx(expected)

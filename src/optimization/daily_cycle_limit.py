@@ -23,7 +23,7 @@ def daily_cycle_budget(state, battery):
     else:
         used = state.daily_ac_throughput_mwh
     limit = 2 * daily_cycle_capacity(state, battery) * battery.daily_cycle_limit_efc
-    if used > limit + 1e-8:
+    if battery.daily_cycle_limit_scope == "planning_and_execution" and used > limit + 1e-8:
         raise ValueError("Carried daily throughput exceeds the configured cycle limit")
     return max(0.0, limit - used)
 

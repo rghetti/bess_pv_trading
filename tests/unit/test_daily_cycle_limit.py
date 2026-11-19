@@ -204,3 +204,22 @@ def test_future_day_health_capacity_keeps_daily_limit_linear():
     assert result.arrays["linear_capacity_mwh"][0, 1] < result.arrays["linear_capacity_mwh"][0, 0]
     assert built.model.getConstrByName("daily_cycle_limit[s0,day2026-01-02]") is not None
     assert built.model.NumQConstrs == 0
+
+
+def test_auction_only_limit_preserves_actual_overrun_until_local_midnight():
+    """An exhausted auction has no budget, while feasible greedy commands still execute."""
+    start = datetime(2026, 7, 1, 21, 30, tzinfo=timezone.utc)
+    cell = replace(battery(.25), daily_cycle_limit_scope="auction_only")
+    plant = PlantParameters(1, 1., 1., cell)
+    state = PhysicalState(start, .5, daily_cycle_day="2026-07-01", daily_ac_throughput_mwh=.6)
+    assert daily_cycle_budget(state, cell) == 0.
+    for step in (1, 2):
+        end = start + timedelta(minutes=15 * step)
+        state, row = execute_interval(state=state, start=state.timestamp, end=end, pv_ac_mw=0.,
+            requested_charge_mw=0., requested_discharge_mw=0., requested_curtailment_mw=0.,
+            plant=plant, dispatch_policy="track_committed_grid", grid_target_mw=-.2)
+        assert row["charge_mw"] == pytest.approx(.2)
+        assert row["daily_cycle_ac_throughput_mwh"] == pytest.approx(.6 + .05 * step)
+        assert row["daily_cycle_protection_adjustment_mw"] == 0.
+    assert state.daily_ac_throughput_mwh == 0. and state.daily_cycle_day == "2026-07-02"
+    assert daily_cycle_budget(state, cell) == pytest.approx(.5)

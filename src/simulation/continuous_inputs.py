@@ -683,11 +683,17 @@ def prepare_continuous_inputs(config: dict[str, Any], progress: Callable[[str], 
             progress(f"Preflight {day}: {len(schedule)} available auctions, {len(grid.interval_ids)} delivery intervals")
 
         # Pin each interval-start information set; no later vintage can enter an MPC.
-        if uses_realtime_control(config):
+        xbid = config.get("xbid", {})
+        if uses_realtime_control(config) or xbid.get("enabled", False):
             day_starts = _utc_index(grid.starts)
             for index, cutoff in enumerate(day_starts):
                 key = cutoff.isoformat()
                 starts = day_starts[index:]
+                if xbid.get("enabled", False):
+                    # Cover next-day products when the rolling trading window crosses midnight.
+                    stop = cutoff + pd.Timedelta(minutes=xbid["horizon_minutes"])
+                    last_index = full_starts.searchsorted(max(starts[-1], stop), side="right")
+                    starts = full_starts[full_starts.searchsorted(cutoff):last_index]
                 if config.get("realtime_mpc", {}).get("terminal_inventory_mode") == "piecewise_linear":
                     from .energy_price_inputs import continuation_grid
                     extra = continuation_grid(config, grid.ends[-1])

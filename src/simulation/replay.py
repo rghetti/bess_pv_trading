@@ -252,7 +252,7 @@ def execute_interval(*, state: PhysicalState, start, end, pv_ac_mw: float,
         cycle_budget = daily_cycle_budget(state, nominal_battery)
         cycle_capacity_mwh = daily_cycle_capacity(state, nominal_battery)
         ac_throughput = duration * (charge + discharge)
-        if ac_throughput > cycle_budget:
+        if nominal_battery.daily_cycle_limit_scope == "planning_and_execution" and ac_throughput > cycle_budget:
             before_cycle = (charge, discharge, curtailment)
             scale = cycle_budget / ac_throughput
             charge *= scale
@@ -281,7 +281,7 @@ def execute_interval(*, state: PhysicalState, start, end, pv_ac_mw: float,
         grid = pv_ac_mw - curtailment + discharge - charge
     if cycle_budget is not None:
         ac_throughput = duration * (charge + discharge)
-        if ac_throughput > cycle_budget + 1e-10:
+        if nominal_battery.daily_cycle_limit_scope == "planning_and_execution" and ac_throughput > cycle_budget + 1e-10:
             raise ValueError("Midnight health protection conflicts with the remaining daily cycle budget")
     energy = energy_transition(state.energy_mwh, charge, discharge, battery, duration)
     # Enforce the input contract: Execution would violate battery energy bounds.
@@ -299,7 +299,8 @@ def execute_interval(*, state: PhysicalState, start, end, pv_ac_mw: float,
         local_end = end.astimezone(zone)
         start_day = start.astimezone(zone).date().isoformat()
         limit = 2 * cycle_capacity_mwh * nominal_battery.daily_cycle_limit_efc
-        used = limit - cycle_budget + ac_throughput
+        # Under an auction-only cap, actual throughput can already exceed the daily allowance.
+        used = state.daily_ac_throughput_mwh + ac_throughput
         next_day = local_end.time() == time.min and local_end.date().isoformat() != start_day
         next_state = replace(next_state,
             daily_cycle_day=local_end.date().isoformat() if next_day else start_day,
