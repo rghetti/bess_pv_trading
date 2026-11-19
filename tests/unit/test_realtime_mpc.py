@@ -534,3 +534,16 @@ def test_shared_first_ensemble_weight_prioritizes_disclosed_current_pv(first_wei
         + (first_weight - 1) * weighted.plan.expected_absolute_imbalance_by_interval_mwh[0])
     expected += sum(weighted.plan.components[key] for key in ("degradation_eur", "terminal_cost_eur", "import_cost_eur"))
     assert weighted.diagnostics["planning_objective_value"] == pytest.approx(expected, abs=1e-5)
+
+
+@pytest.mark.parametrize(("boundary", "expected_cost"), [(None, 0.0), (0, 12.5), (1, 12.5), (2, 0.0)])
+def test_soft_soc_cost_uses_the_selected_energy_boundary(boundary, expected_cost):
+    settings = MpcSettings(terminal_inventory_mode="soft_target", terminal_soc_target_percent=50,
+                           terminal_inventory_penalty_eur_per_mwh=50, planning_imbalance_penalty_eur_per_mwh=500)
+    inputs = inputs_for([[0, 0]], [0, .25], energy=.75, settings=settings)
+    inputs = replace(inputs, soft_target_boundary_index=boundary)
+    plan = checked(inputs).plan
+    # Tracking both products fixes the energy path. The first future delivery
+    # leaves the SOC at 75%; the second discharges to the 50% horizon-end target.
+    np.testing.assert_allclose(plan.energy_mwh, [.75, .75, .5], atol=1e-6)
+    assert plan.components["terminal_cost_eur"] == pytest.approx(expected_cost)

@@ -182,7 +182,9 @@ class ContinuousReplay:
         self.identity = {"policy_version": CONTINUOUS_POLICY_VERSION + ("-mpc-v2-provisional-ida3" if self.realtime else ""), "strategy": strategy,
             "config_fingerprint": self.config_fingerprint, "input_fingerprint": prepared["input_fingerprint"]}
         if self.xbid is not None:
-            self.identity["policy_version"] += "-xbid-advisory-v2-provisional-ida3"
+            self.identity["policy_version"] += "-xbid-advisory-v3"
+            self.identity["xbid_planning_horizon_policy"] = self.xbid.planning_horizon_policy
+            self.identity["xbid_terminal_soc_policy"] = self.xbid.terminal_soc_policy
             self.identity["xbid_fingerprint"] = self.xbid.pool.fingerprint
         # Existing modes retain their checkpoint identity; health adds new state
         # and therefore cannot resume a legacy replay under its old policy.

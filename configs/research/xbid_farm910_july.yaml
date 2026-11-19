@@ -22,7 +22,7 @@ continuous_optimization:
   perfect_pv_reoptimize_at_each_auction: true
   resume: false
   output_root: outputs/xbid_participation/farm_910
-  run_id: july_2026
+  run_id: july_2026_two_hour_6000efc
   pv_ensemble:
     enabled: false
     zarr: null
@@ -114,6 +114,17 @@ realtime_scenarios:
 degradation:
   model: throughput
   cost_eur_per_mwh_throughput: null
+  assumptions: >
+    Amortize the 2025 BNEF stationary-storage pack replacement price over 6000 full
+    nominal internal-energy cycles. The 280 Ah LFP cell reference specifies at least
+    6000 cycles at 100% depth of discharge to 80% residual capacity. The study holds
+    capacity fixed and prices AC charge plus discharge using the configured efficiencies.
+  throughput_lifetime:
+    cycle_life: 6000
+    reference_depth_of_discharge: 1.0
+    end_of_life_capacity_fraction: 0.8
+    source: https://www.lvwo-energy.com/Content/upload/PDF/2020543126/Container-energy-storage-system.pdf
+    scope: illustrative_280Ah_LFP_cell_reference_applied_to_generic_pack_price
 battery:
   daily_cycle_limit_efc: 2.0
   daily_cycle_timezone: Europe/Rome
@@ -134,6 +145,8 @@ xbid:
   enabled: true
   database: data/api/market_gate_vwap.duckdb
   horizon_minutes: 120
+  planning_horizon_policy: trading_window
+  terminal_soc_policy: midnight_in_trading_window
   seeds:
   - 43
   - 44

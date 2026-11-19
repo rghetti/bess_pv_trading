@@ -12,7 +12,9 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from bess_pv_trading.domain import battery_parameters_from_config
 from bess_pv_trading.optimization.degradation import degradation_settings_from_config
+from bess_pv_trading.optimization.mpc import MpcSettings
 from bess_pv_trading.simulation.chronos_price_database import file_sha256
 from bess_pv_trading.simulation.continuous import _configuration_fingerprint
 
@@ -281,9 +283,88 @@ def check_ida3_evidence(plans, auctions, decisions, requests, recorded, horizon_
     return theory, metrics
 
 
-def check_physics(d, config):
+def check_advisory_inventory(decisions, dispatch, config):
+    """Reconstruct the solved grid, the eligible SOC boundary and its planning-only cost."""
+    settings = config["xbid"]
+    policy = settings.get("planning_horizon_policy", "legacy_remainder_of_day")
+    target = settings.get("terminal_soc_policy", "legacy_horizon_end")
+    if "planning_horizon_policy" not in decisions:
+        check("planning_horizon_policy" not in settings and "terminal_soc_policy" not in settings,
+              "Missing XBID horizon and inventory evidence for the configured policy")
+        return None  # Archived decisions predate per-boundary SOC diagnostics.
+    check(decisions.planning_horizon_policy.eq(policy) & decisions.terminal_soc_policy.eq(target),
+          "Recorded XBID horizon or terminal SOC policy differs from configuration")
+    step = pd.Timedelta(minutes=15)
+    window = pd.Timedelta(minutes=settings["horizon_minutes"])
+    cuts = utc(decisions.cutoff_utc)
+    midnight = (cuts.dt.tz_convert(ZONE).dt.normalize() + pd.DateOffset(days=1)).dt.tz_convert("UTC")
+    in_window = midnight.le(cuts + window)
+    check(utc(decisions.next_midnight_utc).eq(midnight) & decisions.midnight_in_trading_window.eq(in_window),
+          "Incorrect local midnight or trading-window eligibility")
+    delivery_end = utc(dispatch.end).max()
+    open_count = pd.Series(0, index=cuts.index)
+    last_open_end = cuts.copy()
+    for lead in range(1, int(window // step) + 1):
+        product = cuts + lead * step
+        active, _ = open_session(cuts, product)
+        active &= product.lt(delivery_end)
+        open_count += active.astype(int)
+        last_open_end = last_open_end.where(~active, product + step)
+    check(decisions.open_products.eq(open_count), "Incorrect number of open XBID products")
+    attempted = open_count.gt(0)
+    has_plan = decisions.has_plan.eq(True)
+    check(~has_plan | attempted, "Advisory solution with no open products")
+    start = cuts + step
+    if policy == "trading_window":
+        end = (cuts + (int(window // step) + 1) * step).clip(upper=delivery_end)
+    elif policy == "legacy_remainder_of_day":
+        end = midnight.where(midnight.ge(last_open_end), last_open_end).clip(upper=delivery_end)
+    else:
+        raise ValueError(f"Unknown advisory horizon policy {policy}")
+    check(utc(decisions.horizon_start_utc).eq(start.where(attempted)) | (~attempted & decisions.horizon_start_utc.isna()),
+          "Advisory horizon starts outside the locked quarter boundary")
+    check(utc(decisions.horizon_end_utc).eq(end.where(attempted)) | (~attempted & decisions.horizon_end_utc.isna()),
+          "Advisory horizon end differs from the configured physical window")
+    close(decisions.horizon_intervals, ((end - start) / step).where(attempted, 0), "Incorrect number of MPC quarters")
+    mpc = MpcSettings.from_config(config)
+    if target == "midnight_in_trading_window":
+        applied = attempted & in_window & midnight.between(start, end)
+        boundary = midnight
+    elif target == "legacy_horizon_end":
+        applied = attempted & (mpc.terminal_inventory_mode == "soft_target")
+        boundary = end
+    else:
+        raise ValueError(f"Unknown advisory SOC policy {target}")
+    check(decisions.soft_target_applied.eq(applied), "Incorrect advisory soft-target activation")
+    fields = ["soft_target_boundary_index", "soft_target_boundary_utc", "soft_target_energy_mwh"]
+    check(decisions.loc[~applied, fields].isna().all().all(), "Inactive SOC target has boundary evidence")
+    check(utc(decisions.loc[applied, "soft_target_boundary_utc"]).eq(boundary[applied]),
+          "Advisory soft SOC target applied at the wrong time")
+    close(decisions.loc[applied, "soft_target_boundary_index"], ((boundary - start) / step)[applied],
+          "Advisory soft SOC target has the wrong boundary index")
+    target_mwh = config["battery"]["capacity_mwh"] * mpc.terminal_soc_target_percent / 100
+    close(decisions.loc[applied, "soft_target_energy_mwh"], target_mwh, "Incorrect SOC target energy")
+    valued = applied & has_plan
+    predicted = decisions.soft_target_forecast_energy_mwh
+    check(predicted[~valued].isna(), "Forecast SOC recorded without a solved active target")
+    check(decisions.loc[~has_plan, "soft_target_cost_eur"].isna(), "Unsolved advisory recorded a target cost")
+    close(decisions.loc[has_plan & ~applied, "soft_target_cost_eur"], 0, "Inactive SOC target charged a cost")
+    penalty = mpc.terminal_inventory_penalty_eur_per_mwh
+    close(decisions.loc[valued, "soft_target_cost_eur"], penalty * (predicted[valued] - target_mwh).abs(),
+          "Advisory SOC cost differs from the forecast boundary deviation")
+    fixed = valued & boundary.eq(start)
+    close(predicted[fixed], decisions.loc[fixed, "projected_energy_mwh"], "Wrong inventory at the locked boundary")
+    return dict(planning_horizon_policy=policy, terminal_soc_policy=target, horizon_minutes=settings["horizon_minutes"],
+                attempted=int(attempted.sum()), solved=int(has_plan.sum()), solved_with_target=int(valued.sum()),
+                solved_with_target_at_locked_boundary=int(fixed.sum()), target_energy_mwh=target_mwh,
+                terminal_inventory_penalty_eur_per_mwh=penalty)
+
+
+def check_physics(d, config, battery_parameters=None):
     """Check plant and battery identities independently against each realized quarter-hour."""
     battery = config["battery"]
+    if battery_parameters is None:
+        battery_parameters = battery_parameters_from_config(battery)
     plant = config["plant"]
     tol = max(1e-6, config["execution"].get("validation_physical_absolute_tolerance", 1e-6))
     starts, ends = utc(d.start), utc(d.end)
@@ -306,7 +387,7 @@ def check_physics(d, config):
     close(d.grid_mw, d.pv_injection_mw + discharge - charge, "Physical POI balance mismatch", tol)
     check(d.grid_mw.between(-plant["poi_import_mw"] - tol, plant["poi_export_mw"] + tol), "POI limit exceeded")
     energy = d.energy_start_mwh * (1 - battery["self_discharge_per_hour"]) ** 0.25
-    energy += (charge * battery["combined_charge_efficiency"] - discharge / battery["combined_discharge_efficiency"]) * 0.25
+    energy += (charge * battery_parameters.eta_charge - discharge / battery_parameters.eta_discharge) * 0.25
     energy_tol = max(tol, config["execution"].get("validation_battery_energy_balance_tolerance_mwh", tol))
     close(d.energy_end_mwh, energy, "Battery energy equation mismatch", energy_tol)
     close(d.energy_start_mwh.to_numpy()[1:], d.energy_end_mwh.to_numpy()[:-1], "Battery did not carry across decisions", energy_tol)
@@ -317,6 +398,7 @@ def check_physics(d, config):
     close(d.throughput_mwh, 0.25 * (charge + discharge), "Battery throughput mismatch", tol)
     wear = degradation_settings_from_config(config).cost_eur_per_mwh_throughput
     close(d.degradation_eur, d.throughput_mwh * wear, "Wear cost mismatch")
+    return wear
 
 
 def venue_volumes(d, trades, column):
@@ -485,7 +567,8 @@ def audit_arm(root, label):
     csv = arm / "csv"
     d = pd.read_csv(csv / "realized_dispatch.csv")
     trades = pd.read_csv(csv / "accepted_trades.csv", dtype={"trade_id": str})
-    check_physics(d, config)
+    battery_parameters = battery_parameters_from_config(config["battery"])
+    wear = check_physics(d, config, battery_parameters)
     check_fee_schedule(trades, config.get("transaction_fees", {}))
     check(~trades.trade_id.duplicated() & trades.interval_id.isin(d.interval_id), "Invalid or duplicate trade identity")
     close(trades.cashflow_eur, trades.quantity_mwh * trades.price_eur_per_mwh, "Trade cash differs from qty × price")
@@ -516,7 +599,8 @@ def audit_arm(root, label):
     enabled = "_xbid_" in label
     seed = int(label.rsplit("_",1)[1]) if enabled else None
     request_daily = pd.DataFrame()
-    extra = {"chronos":check_chronos_prices(root, arm, config, auctions)}
+    extra = {"chronos":check_chronos_prices(root, arm, config, auctions),
+             "wear_eur_per_mwh_ac_throughput":float(wear)}
     battery = config["battery"]
     if battery.get("daily_cycle_limit_efc") is not None:
         plans = pd.read_csv(csv / "expected_dispatch_plans.csv")
@@ -530,6 +614,9 @@ def audit_arm(root, label):
         fills = pd.read_csv(csv / "xbid_fills.csv", dtype={"offer_id":str, "source_id":str, "trade_id":str},
                             float_precision="round_trip")
         decisions = pd.read_csv(csv / "xbid_decisions.csv")
+        inventory = check_advisory_inventory(decisions, d, config)
+        if inventory is not None:
+            extra["advisory_inventory"] = inventory
         preflight = json.loads((root / "preflight.json").read_text())
         pool = json.loads((arm / "json/xbid_market.json").read_text())
         check(pool["records_sha256"] == preflight["xbid_market"]["records_sha256"]
@@ -613,6 +700,9 @@ def audit_arm(root, label):
     daily["total_gross_traded_mwh"] = daily.auction_gross_mwh + daily.filled_mwh
     daily["unfilled_mwh"] = (daily.requested_mwh - daily.filled_mwh).clip(lower=0)
     daily["actual_efc"] = daily.throughput_mwh / (2 * battery["capacity_mwh"])
+    daily["actual_internal_efc"] = (
+        battery_parameters.eta_charge * daily.charge_mwh + daily.discharge_mwh / battery_parameters.eta_discharge
+    ) / (2 * battery_parameters.capacity_mwh)
     daily["closing_soc_pct"] = 100 * d.groupby("delivery_day").energy_end_mwh.last() / battery["capacity_mwh"]
     close(daily.xbid_buy_cash_eur+daily.xbid_sell_cash_eur, daily.xbid_cash_eur, "XBID directional cash mismatch")
     published = pd.read_csv(csv / "daily_kpis.csv").set_index("delivery_day")
@@ -721,12 +811,19 @@ def report(root):
         days.append(frames)
     da_forecasts = audit[matched]["chronos"]
     for arm in arms[1:]:
+        close(audit[arm]["wear_eur_per_mwh_ac_throughput"], audit[matched]["wear_eur_per_mwh_ac_throughput"],
+              "Compared arms used different AC throughput wear rates")
         check(audit[arm]["chronos"]["database_sha256"] == da_forecasts["database_sha256"]
               and audit[arm]["chronos"]["da_requests_by_delivery_day"] == da_forecasts["da_requests_by_delivery_day"],
               "Compared arms used different Chronos archives or DA requests")
     for arm in seed_arms:
         check(audit[arm]["chronos"]["requests_sha256"] == da_forecasts["requests_sha256"],
               "XBID and its matched control used different gate-target Chronos curves")
+    policy_fields = ("planning_horizon_policy", "terminal_soc_policy", "horizon_minutes",
+                     "target_energy_mwh", "terminal_inventory_penalty_eur_per_mwh")
+    policies = {tuple(audit[arm].get("advisory_inventory", {}).get(field) for field in policy_fields)
+                for arm in seed_arms}
+    check(len(policies) == 1, "Compared XBID seeds used different advisory inventory policies")
     daily = pd.concat(days, ignore_index=True)
     numeric = daily.columns.difference(["arm", "delivery_day", "closing_soc_pct"])
     monthly = daily.groupby("arm", sort=False)[numeric].sum()
@@ -761,11 +858,14 @@ def report(root):
                   "identical_da_requests":len(da_forecasts["da_requests_by_delivery_day"]), "arms":list(arms),
                   "matched_control":matched, "identical_gate_target_requests":da_forecasts["unique_gate_target_requests"],
                   "matched_request_set_sha256":da_forecasts["requests_sha256"]},
-              "checks":["dispatch grid, common PV and settlement prices", "battery state, POI, wear and interval settlement",
+              "checks":["dispatch grid, common PV and settlement prices", "battery state, POI, AC throughput wear and interval settlement",
+                        "nominal AC and efficiency-adjusted internal equivalent full cycles from resolved charge and discharge",
                         "per-transaction marginal fee integration from gross volume by local submission month",
                         "auction plan throughput against remaining daily cycle budget at each solved boundary",
                         "signed trades, fee and position reconciliation by quarter and day", "exact historical offer membership, phase timing, direction, lot sizing and single use",
                         "pre-decision binding positions, recoverable curtailment, signed requests and fills"]}
+    if "advisory_inventory" in audit[seed_arms[0]]:
+        detail["checks"].append("physical advisory horizon, local midnight, inventory boundary and forecast soft-target cost")
     if reused:
         detail["reused_control"] = reused
     (root / "independent_audit.json").write_text(json.dumps(detail, indent=2, allow_nan=False) + "\n")
@@ -805,13 +905,22 @@ def report(root):
         display = DISPLAY[label]
         r = monthly.loc[label]
         lines.append(f"| {display} | {r.auction_cash_eur:,.2f} | {r.xbid_cash_eur:,.2f} | {r.imbalance_cash_eur:,.2f} | {r.fees_eur:,.2f} | {r.wear_eur:,.2f} | {r.surplus_mwh:,.2f} | {r.shortfall_mwh:,.2f} | {r.throughput_mwh:,.2f} | {audit[label]['final_soc_mwh']:.3f} |")
-    lines.extend(["", "| Strategy | Actual EFC for month | Maximum daily EFC | Days above 2 EFC | Terminal SoC (%) |",
-                  "|---|---:|---:|---:|---:|"])
+    lines.extend(["", "| Strategy | AC EFC for month | Internal EFC for month | Maximum daily AC EFC | Days above 2 AC EFC | Terminal SoC (%) |",
+                  "|---|---:|---:|---:|---:|---:|"])
     for label in arms:
         display = DISPLAY[label]
         r = monthly.loc[label]
-        lines.append(f"| {display} | {r.actual_efc:.3f} | {r.max_daily_efc:.3f} | {int(r.days_above_2_efc)} | {r.terminal_soc_pct:.2f} |")
-    lines.extend(["", "One equivalent full cycle (EFC) equals AC charge plus discharge energy divided by twice the battery capacity. Daily values follow the Europe/Rome delivery calendar."])
+        lines.append(f"| {display} | {r.actual_efc:.3f} | {r.actual_internal_efc:.3f} | {r.max_daily_efc:.3f} | {int(r.days_above_2_efc)} | {r.terminal_soc_pct:.2f} |")
+    lines.extend(["", "Both equivalent full cycle (EFC) measures divide throughput by twice the nominal battery capacity. The AC measure sums charge and discharge at the battery terminals. The internal measure multiplies AC charge by the charging efficiency and divides AC discharge by the discharging efficiency. The auction cycle limit uses AC EFC. Daily values follow the Europe/Rome delivery calendar.",
+                  "", f"Every arm incurred €{audit[matched]['wear_eur_per_mwh_ac_throughput']:.4f} per MWh of AC charge plus discharge. The wear amount in the cash table uses actual dispatch."])
+    if "advisory_inventory" in audit[seed_arms[0]]:
+        lines.extend(["", "## Advisory horizon and battery inventory", "",
+            "| Seed | Physical horizon policy | SOC valuation policy | Solved decisions | Solves with a soft target | Target at locked boundary | Target (MWh) | Target penalty (€/MWh) |",
+            "|---:|---|---|---:|---:|---:|---:|---:|"])
+        for label in seed_arms:
+            inv = audit[label]["advisory_inventory"]
+            lines.append(f"| {label.rsplit('_',1)[1]} | {inv['planning_horizon_policy'].replace('_',' ')} | {inv['terminal_soc_policy'].replace('_',' ')} | {inv['solved']:,} | {inv['solved_with_target']:,} | {inv['solved_with_target_at_locked_boundary']:,} | {inv['target_energy_mwh']:.3f} | {inv['terminal_inventory_penalty_eur_per_mwh']:.2f} |")
+        lines.extend(["", "Each soft target values the forecast stored energy at the recorded boundary. A boundary at the end of the locked current quarter has a forecast energy fixed before future actions. The target penalty enters planning and is excluded from realized cash."])
     lines.extend(["", "## Simulated execution", "",
         "| Seed | Requested (MWh) | Sold (MWh) | Bought (MWh) | Unfilled (MWh) | Volume filled (%) | Full requests | Partial requests | Unfilled requests |",
         "|---:|---:|---:|---:|---:|---:|---:|---:|---:|"])
@@ -838,7 +947,9 @@ def report(root):
         for label in seed_arms:
             x = audit[label]["ida3_planning"]
             lines.append(f"| {label.rsplit('_',1)[1]} | {x['active_decisions']:,} | {x['eligible_decision_product_pairs']:,} | {x['distinct_eligible_delivery_products']:,} | {x['gross_mwh_across_decision_product_pairs']:,.2f} | {x['maximum_gross_mwh_per_decision']:,.2f} | {x['maximum_absolute_mwh_per_product']:,.3f} | {x['eligible_tradable_pairs']:,} |")
-        if all(audit[k]["ida3_planning"]["eligible_tradable_pairs"] == 0 for k in seed_arms):
+        if all(audit[k]["ida3_planning"]["eligible_decision_product_pairs"] == 0 for k in seed_arms):
+            lines.extend(["", "No eligible provisional IDA3 product fell inside a solved physical horizon in these runs."])
+        elif all(audit[k]["ida3_planning"]["eligible_tradable_pairs"] == 0 for k in seed_arms):
             lines.extend(["", "Every directly tradable product had zero provisional IDA3 volume at its order decision. The horizon table includes later products available to the battery planner."])
         lines.extend(["", "Gross forecast volume counts each horizon observation, including successive forecasts for the same product. Quantities in later delivery products can affect near-term battery planning through SoC. The paired result measures the combined change in trading and dispatch. This study has no separate XBID arm with the provisional IDA3 forecast disabled."])
     lines.extend(["", "Requested volume sums whole-lot requests at successive decisions. An unfilled residual can produce another request at the next decision. The execution proxy samples prior accepted opposite-side offers from the current session and preceding hour. Each selected leg is retired, including its unused tail. The source documents historical awards and does not establish contemporaneous executable depth.",

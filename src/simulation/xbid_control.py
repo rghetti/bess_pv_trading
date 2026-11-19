@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import timedelta
 from itertools import groupby
 
 import numpy as np
@@ -48,6 +49,14 @@ class XbidControl:
         self.mpc_settings = MpcSettings.from_config(replay.config)
         if self.mpc_settings.current_pv_information != "forecast":
             raise ValueError("XBID requires forecast-only PV information")
+        self.planning_horizon_policy = settings.get("planning_horizon_policy", "legacy_remainder_of_day")
+        if self.planning_horizon_policy not in {"trading_window", "legacy_remainder_of_day"}:
+            raise ValueError("Unknown XBID planning horizon policy")
+        self.terminal_soc_policy = settings.get("terminal_soc_policy", "legacy_horizon_end")
+        if self.terminal_soc_policy not in {"midnight_in_trading_window", "legacy_horizon_end"}:
+            raise ValueError("Unknown XBID terminal SOC policy")
+        if self.terminal_soc_policy == "midnight_in_trading_window" and self.mpc_settings.terminal_inventory_mode != "soft_target":
+            raise ValueError("Midnight XBID SOC valuation requires a configured soft target")
         self.horizon = pd.Timedelta(minutes=settings["horizon_minutes"])
         if self.horizon <= pd.Timedelta(0):
             raise ValueError("XBID horizon_minutes must be positive")
@@ -91,8 +100,18 @@ class XbidControl:
         delivery_starts = replay.starts[:len(full.interval_ids)]
         stop = delivery_starts.searchsorted(cutoff + self.horizon, side="right")
         open_starts = self.pool.open_products(cutoff, delivery_starts[first:stop])
+        # Advance the local calendar date, preserving real midnight on the 23- and 25-hour days.
+        tomorrow = cutoff.tz_convert("Europe/Rome").date() + timedelta(days=1)
+        midnight = pd.Timestamp(tomorrow, tz="Europe/Rome").tz_convert("UTC")
+        midnight_in_window = cutoff < midnight <= cutoff + self.horizon
         decision = {"cutoff_utc": cutoff.isoformat(), "current_interval_id": full.interval_ids[index],
                     "current_energy_mwh": replay.state.energy_mwh, "open_products": len(open_starts),
+                    "planning_horizon_policy": self.planning_horizon_policy,
+                    "terminal_soc_policy": self.terminal_soc_policy, "next_midnight_utc": midnight.isoformat(),
+                    "midnight_in_trading_window": midnight_in_window, "soft_target_applied": False,
+                    "soft_target_boundary_index": None, "soft_target_boundary_utc": None,
+                    "soft_target_energy_mwh": None, "soft_target_forecast_energy_mwh": None,
+                    "soft_target_cost_eur": None, "horizon_intervals": 0,
                     "provisional_ida3_products": 0, "provisional_ida3_signed_mwh": 0.0,
                     "provisional_ida3_gross_mwh": 0.0, "provisional_ida3_source_cutoffs_utc": "",
                     "tradable_provisional_ida3_products": 0, "tradable_provisional_ida3_gross_mwh": 0.0,
@@ -102,10 +121,13 @@ class XbidControl:
             decision["status"] = "no_open_products"
             return
 
-        # Keep the existing end-of-day MPC horizon, extending through any open next-day product.
-        day = replay.day_for_product[full.interval_ids[index]]
-        day_stop = replay.day_offsets[day] + len(replay.daily[day]["grid"].interval_ids)
-        horizon_stop = max(day_stop, delivery_starts.get_loc(open_starts[-1]) + 1)
+        # Each modeled product includes its entire delivery interval, including a start
+        # exactly two hours ahead. Closed and illiquid intervals still carry battery energy.
+        horizon_stop = stop
+        if self.planning_horizon_policy == "legacy_remainder_of_day":
+            day = replay.day_for_product[full.interval_ids[index]]
+            day_stop = replay.day_offsets[day] + len(replay.daily[day]["grid"].interval_ids)
+            horizon_stop = max(day_stop, delivery_starts.get_loc(open_starts[-1]) + 1)
         horizon = DeliveryGrid(full.interval_ids[first:horizon_stop],
                                full.starts[first:horizon_stop], full.ends[first:horizon_stop])
         pv, provenance = replay._forecast(cutoff, delivery_starts[index:horizon_stop], "xbid_advisory", causal=True)
@@ -142,10 +164,27 @@ class XbidControl:
             provisional_ida3_source_cutoffs_utc=",".join(sorted({source for _, source in forecasts.values()})),
             tradable_provisional_ida3_products=len(tradable), tradable_provisional_ida3_signed_mwh=sum(tradable),
             tradable_provisional_ida3_gross_mwh=sum(map(abs, tradable)))
+        # The locked current quarter ends at boundary zero. A target there charges a
+        # constant projected deviation; it cannot steer a future battery action.
+        mpc_settings = self.mpc_settings
+        target_index = None
+        if self.terminal_soc_policy == "midnight_in_trading_window":
+            boundaries = pd.DatetimeIndex((horizon.starts[0], *horizon.ends))
+            if midnight_in_window and midnight in boundaries:
+                target_index = int(boundaries.get_loc(midnight))
+            else:
+                mpc_settings = replace(mpc_settings, terminal_inventory_mode="none")
         inputs = MpcInput(horizon.starts[0], horizon, self.advisory_plant, projected, commitments,
-            pv[None, 1:], ("deterministic",), np.ones(1), replay.aging, settings=self.mpc_settings,
+            pv[None, 1:], ("deterministic",), np.ones(1), replay.aging, settings=mpc_settings,
             import_fee_eur_per_mwh=replay.trading["grid_import_fee_eur_per_mwh"], forecast_provenance=provenance,
-            provisional_ida3_mwh=provisional, information_cutoff=cutoff)
+            provisional_ida3_mwh=provisional, information_cutoff=cutoff, soft_target_boundary_index=target_index)
+        decision["horizon_intervals"] = len(horizon.starts)
+        if mpc_settings.terminal_inventory_mode == "soft_target":
+            target_index = inputs.inventory_cost_index
+            target_boundary = horizon.starts[0] if target_index == 0 else horizon.ends[target_index - 1]
+            decision.update(soft_target_applied=True, soft_target_boundary_index=target_index,
+                soft_target_boundary_utc=pd.Timestamp(target_boundary).isoformat(),
+                soft_target_energy_mwh=self.advisory_plant.battery.capacity_mwh * mpc_settings.terminal_soc_target_percent / 100)
         result = solve_mpc(inputs, SolverSettings(**replay.config["solver"]))
         decision.update(status=result.status, has_plan=result.plan is not None,
             horizon_start_utc=pd.Timestamp(horizon.starts[0]).isoformat(),
@@ -158,6 +197,9 @@ class XbidControl:
             decision["failure_reason"] = result.diagnostics.get("failure_reason", result.status)
             return
         plan = result.plan
+        decision["soft_target_cost_eur"] = plan.components["terminal_cost_eur"] if decision["soft_target_applied"] else 0.0
+        if decision["soft_target_applied"]:
+            decision["soft_target_forecast_energy_mwh"] = float(plan.energy_mwh[target_index])
         for start in open_starts:
             t = delivery_starts.get_loc(start) - first
             duration = horizon.delta_hours[t]

@@ -81,6 +81,12 @@ def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path, arms):
         "grid_target_mw":1.,"auction_revenue_eur":25.,"net_profit_eur":25.,
         "transaction_fee_eur":side,"imbalance_mwh":side,"imbalance_price_eur_mwh":42.,
         "imbalance_cashflow_eur":side,"imbalance_penalty_eur":side,"import_fee_eur":side})
+    # A round trip returns the battery to its initial energy while AC and internal EFC differ.
+    dispatch.loc[0, ["charge_mw", "pv_ac_mw", "pv_injection_mw", "energy_end_mwh"]] = [1., 2., 2., 2.7375]
+    dispatch.loc[1, ["discharge_mw", "pv_ac_mw", "pv_injection_mw", "energy_start_mwh"]] = [.9025, .0975, .0975, 2.7375]
+    dispatch["throughput_mwh"] = .25 * (dispatch.charge_mw + dispatch.discharge_mw)
+    dispatch["degradation_eur"] = dispatch.throughput_mwh
+    dispatch["net_profit_eur"] -= dispatch.degradation_eur
     prices = {"DA":"day_ahead_prices","IDA1":"ida1_prices","IDA2":"ida2_prices","IDA3":"ida3_prices"}
     quotes = []
     for dataset in [*prices.values(),"imbalance_prices"]:
@@ -123,7 +129,7 @@ def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path, arms):
         (dst/"json").mkdir()
         (dst/"json"/"manifest.json").write_text('{"status":"complete"}')
         config = {"_project_root":str(tmp_path), "battery":{"capacity_mwh":5.,"max_power_mw":2.5,
-            "combined_charge_efficiency":.95,"combined_discharge_efficiency":.95,
+            "efficiency_convention":"combined","combined_charge_efficiency":.95,"combined_discharge_efficiency":.95,
             "soc_min_percent":7,"soc_max_percent":93,"self_discharge_per_hour":0},
             "plant":{"poi_export_mw":6.,"poi_import_mw":6.}, "state":{"initial_soc_percent":50},
             "continuous_optimization":{"start_date":"2026-07-01","end_date":"2026-07-01"},
@@ -172,18 +178,21 @@ def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path, arms):
                     "provisional_ida3_source_cutoff_utc","provisional_ida3_source_auction"]).to_csv(csv/"xbid_provisional_ida3.csv",index=False)
         (tmp_path/"arm_configs"/(arm+".json")).write_text(json.dumps(config))
         df.to_csv(csv/"realized_dispatch.csv",index=False)
-        pd.DataFrame([{"delivery_day":"2026-07-01","net_profit_eur":2400.,"auction_revenue_eur":2400.,
-                       "imbalance_cashflow_eur":0.,"absolute_imbalance_mwh":0.,"pv_realized_energy_mwh":24.,
-                       "curtailment_mwh":0.}]).to_csv(csv/"daily_kpis.csv",index=False)
+        pd.DataFrame([{"delivery_day":"2026-07-01","net_profit_eur":dispatch.net_profit_eur.sum(),"auction_revenue_eur":2400.,
+                       "imbalance_cashflow_eur":0.,"absolute_imbalance_mwh":0.,
+                       "pv_realized_energy_mwh":dispatch.pv_ac_mw.sum()*.25,"curtailment_mwh":0.}]).to_csv(csv/"daily_kpis.csv",index=False)
     result = report.report(tmp_path)
     assert result["status"]=="passed"
     assert result["chronos_common_inputs"]["identical_da_requests"] == 1
     assert result["arms"]["all_auctions"]["chronos"]["verified_chronos_curves"] == 10
     assert result["arms"]["all_auctions"]["chronos"]["already_published_curves"] == 6
     summary = pd.read_csv(tmp_path/"monthly_metrics.csv")
-    assert np.allclose(summary.net_profit_eur, 2400.)
+    assert np.allclose(summary.net_profit_eur, 2400. - .475625)
     assert np.allclose(summary.terminal_soc_pct, 50.)
-    assert np.allclose(summary[["actual_efc","unfilled_mwh","xbid_buy_cash_eur","xbid_sell_cash_eur"]], 0.)
+    assert np.allclose(summary[["unfilled_mwh","xbid_buy_cash_eur","xbid_sell_cash_eur"]], 0.)
+    for frame in (summary, pd.read_csv(tmp_path/"daily_metrics.csv")):
+        assert np.allclose(frame.actual_efc, .475625/10)
+        assert np.allclose(frame.actual_internal_efc, .475/10)
     assert set(summary.arm) == set(arms)
     assert (tmp_path/"summary.md").is_file()
     assert report.DISPLAY[arms[0]]+" is the matched comparison" in (tmp_path/"summary.md").read_text()
@@ -325,3 +334,53 @@ def test_binding_uses_submitted_auction_at_cutoff_and_planning_adds_only_eligibl
     request.loc[0,"binding_position_mwh"]= -.45
     with pytest.raises(ValueError,match="Pre-decision"):
         report.check_requests(request,pd.DataFrame(),decisions,dispatch,auction,config,overlay)
+
+
+def test_short_horizon_inventory_audit_reconstructs_internal_boundary_from_local_calendar():
+    import numpy as np
+
+    zone = "Europe/Rome"
+    at = lambda local: pd.Timestamp(local, tz=zone).tz_convert("UTC")
+    step = pd.Timedelta(minutes=15)
+    final = at("2026-07-17 00:00")
+    cuts = [at(f"2026-07-15 {hour}") for hour in ("13:00", "21:45", "22:00", "22:30", "23:45")]
+    cuts.extend([at("2026-07-16 23:00"), at("2026-07-16 23:15")])
+    config = {"xbid":{"horizon_minutes":120, "planning_horizon_policy":"trading_window",
+                       "terminal_soc_policy":"midnight_in_trading_window"},
+              "battery":{"capacity_mwh":5}, "realtime_mpc":{"terminal_soc_target_percent":40.,
+                        "terminal_inventory_penalty_eur_per_mwh":20.}}
+    dispatch = pd.DataFrame({"end":[final]})
+    records = []
+    for cut, open_count, target_index, solved in zip(cuts, [6,6,5,6,6,1,0], [None,None,7,5,0,3,None],
+                                                     [True,True,True,False,True,True,False]):
+        midnight = at("2026-07-16 00:00") if cut < at("2026-07-16 00:00") else final
+        end = min(cut + 9*step, final)
+        start = cut + step
+        target = target_index is not None
+        records.append(dict(cutoff_utc=cut, next_midnight_utc=midnight, midnight_in_trading_window=midnight <= cut+8*step,
+            planning_horizon_policy="trading_window", terminal_soc_policy="midnight_in_trading_window", open_products=open_count,
+            horizon_start_utc=start if open_count else None, horizon_end_utc=end if open_count else None,
+            horizon_intervals=(end-start)//step if open_count else 0, has_plan=solved,
+            soft_target_applied=target, soft_target_energy_mwh=2. if target else None, soft_target_boundary_index=target_index,
+            soft_target_boundary_utc=midnight if target else None, soft_target_forecast_energy_mwh=2.25 if target and solved else None,
+            soft_target_cost_eur=(5. if target else 0.) if solved else None, projected_energy_mwh=2.25))
+    decisions = pd.DataFrame(records)
+    info = report.check_advisory_inventory(decisions, dispatch, config)
+    assert info["solved_with_target"] == 3
+    assert info["solved_with_target_at_locked_boundary"] == 1
+    assert info["terminal_inventory_penalty_eur_per_mwh"] == 20.
+    for row, name, wrong, message in [
+        (0, "horizon_end_utc", at("2026-07-16 00:00"), "physical window"),
+        (1, "soft_target_applied", True, "activation"),
+        (2, "soft_target_boundary_utc", cuts[2] + 9*step, "wrong time"),
+        (3, "soft_target_cost_eur", 0., "Unsolved"),
+        (4, "projected_energy_mwh", 2., "locked boundary"),
+        (5, "soft_target_cost_eur", np.nan, "boundary deviation")]:
+        bad = decisions.copy()
+        bad.loc[row, name] = wrong
+        with pytest.raises(ValueError, match=message):
+            report.check_advisory_inventory(bad, dispatch, config)
+    archived = decisions[["cutoff_utc", "has_plan"]]
+    with pytest.raises(ValueError, match="Missing XBID"):
+        report.check_advisory_inventory(archived, dispatch, config)
+    assert report.check_advisory_inventory(archived, dispatch, {"xbid":{"horizon_minutes":120}}) is None

@@ -294,9 +294,21 @@ class MpcInput:
     hard_terminal_minimum_soc_percent: float | None = None
     # A future-only adviser starts at a projected state but observes the earlier trading cutoff.
     information_cutoff: pd.Timestamp | None = None
+    # Inventory deviation may be measured at a specific modeled energy boundary, including the locked initial state.
+    soft_target_boundary_index: int | None = None
     planning_position_mwh: np.ndarray = field(init=False, repr=False)
 
+    @property
+    def inventory_cost_index(self) -> int:
+        """Resolve the configured SOC boundary, preserving ordinary terminal valuation."""
+        return len(self.grid.interval_ids) if self.soft_target_boundary_index is None else self.soft_target_boundary_index
+
     def __post_init__(self):
+        boundary = self.soft_target_boundary_index
+        if boundary is not None and (isinstance(boundary, bool) or not isinstance(boundary, (int, np.integer))
+                or not 0 <= boundary <= len(self.grid.interval_ids)
+                or self.settings.terminal_inventory_mode != "soft_target"):
+            raise ValueError("An indexed soft SOC target requires a modeled energy boundary and soft_target mode")
         if self.plant.battery.daily_cycle_limit_efc is not None:
             raise ValueError("Daily cycle limits are not yet supported by MPC; use grid tracking")
         # Do not solve against nominal capacity when this health model is active.
@@ -691,12 +703,13 @@ def build_mpc_model(inputs: MpcInput):
                                        - float(negative_curve[t]) * negative[s, t])
     terminal = gp.LinExpr()
     if settings.terminal_inventory_mode == "soft_target":
-        capacity = (variables["naumann_capacity_mwh"][0, length]
+        boundary = inputs.inventory_cost_index
+        capacity = (variables["naumann_capacity_mwh"][0, boundary]
             if inputs.degradation.mode == "naumann_lfp" else battery.capacity_mwh)
         target = capacity * settings.terminal_soc_target_percent / 100
         deviation = model.addVar(name="terminal_inventory_deviation_mwh")
-        model.addConstr(deviation >= energy[0, length] - target)
-        model.addConstr(deviation >= target - energy[0, length])
+        model.addConstr(deviation >= energy[0, boundary] - target)
+        model.addConstr(deviation >= target - energy[0, boundary])
         terminal += settings.terminal_inventory_penalty_eur_per_mwh * deviation
     elif settings.terminal_inventory_mode == "linear_value":
         terminal -= settings.terminal_inventory_value_eur_per_mwh * energy[0, length]
@@ -802,9 +815,10 @@ def validate_mpc_plan(inputs: MpcInput, plan: MpcPlan, tolerance=1e-6):
     settings = inputs.settings
     terminal = 0.0
     if settings.terminal_inventory_mode == "soft_target":
-        capacity = (plan.aging_arrays["naumann_capacity_mwh"][0, -1]
+        boundary = inputs.inventory_cost_index
+        capacity = (plan.aging_arrays["naumann_capacity_mwh"][0, boundary]
             if inputs.degradation.mode == "naumann_lfp" else battery.capacity_mwh)
-        terminal = settings.terminal_inventory_penalty_eur_per_mwh * abs(plan.energy_mwh[-1]
+        terminal = settings.terminal_inventory_penalty_eur_per_mwh * abs(plan.energy_mwh[boundary]
             - capacity * settings.terminal_soc_target_percent / 100)
     elif settings.terminal_inventory_mode == "linear_value":
         terminal = -settings.terminal_inventory_value_eur_per_mwh * plan.energy_mwh[-1]

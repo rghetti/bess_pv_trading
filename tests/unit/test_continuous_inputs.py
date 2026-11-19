@@ -169,6 +169,22 @@ def test_mpc_preflight_pins_every_physical_cutoff_without_enabling_auction_ensem
     assert not config["continuous_optimization"]["pv_ensemble"]["enabled"]
 
 
+def test_xbid_preflight_pins_two_hours_and_preserves_overlapping_auction_forecast(prepared_case):
+    config, calls, _ = prepared_case
+    config["xbid"] = {"enabled": True, "planning_horizon_policy": "trading_window", "horizon_minutes": 120}
+    config["market"]["decision_buffer_minutes"] = 15
+    prepared = continuous_inputs.prepare_continuous_inputs(config)
+    weather = dict(calls["weather"])
+    ordinary = pd.Timestamp("2025-01-01 13:00", tz=prepared["calendar"].timezone)
+    assert weather[ordinary].equals(pd.date_range(ordinary, periods=9, freq="15min").tz_convert("UTC").as_unit("ns"))
+
+    # IDA3 shares a cutoff with the adviser and needs forecasts through the end of its delivery day.
+    day = prepared["days_data"]["2025-01-01"]
+    cutoff = next(event.submission_at for event in day["schedule"] if event.auction == "IDA3")
+    assert weather[cutoff][0] == cutoff
+    assert weather[cutoff][-1] == day["grid"].starts[-1]
+
+
 def test_selected_bundle_initialization_and_artifacts_are_pinned(prepared_case, monkeypatch, tmp_path):
     import hashlib
 

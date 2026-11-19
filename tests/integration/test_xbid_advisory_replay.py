@@ -12,7 +12,8 @@ from test_realtime_continuous import mpc_prepared
 from bess_pv_trading.simulation.continuous import ContinuousReplay
 
 
-def test_zero_liquidity_replay_matches_greedy_and_resumes(tmp_path, continuous_config):
+@pytest.mark.parametrize("short_adviser", [False, True])
+def test_zero_liquidity_replay_matches_greedy_and_resumes(tmp_path, continuous_config, short_adviser):
     config = continuous_config
     config["execution"]["dispatch_policy"] = "track_committed_grid"
     config["realtime_mpc"] = {"first_interval_priority": "weighted", "first_interval_weight": 25,
@@ -41,9 +42,22 @@ def test_zero_liquidity_replay_matches_greedy_and_resumes(tmp_path, continuous_c
     plain = baseline.run()
     with_xbid = deepcopy(config)
     with_xbid["xbid"] = {"enabled": True, "seed": 72, "horizon_minutes": 120, "database": str(path)}
+    if short_adviser:
+        with_xbid["xbid"].update(planning_horizon_policy="trading_window",
+                                 terminal_soc_policy="midnight_in_trading_window")
     directory = tmp_path / "advisory"
     treated = ContinuousReplay(with_xbid, prepared, "integrated", directory)
     active = treated.run()
+    if short_adviser:
+        decisions = pd.read_csv(directory / "csv/xbid_decisions.csv")
+        solved = decisions[decisions.has_plan.eq(True)]
+        assert solved.soft_target_applied.any() and not solved.soft_target_applied.all()
+        assert solved.horizon_intervals.between(1, 8).all()
+        applied = solved[solved.soft_target_applied]
+        assert (pd.to_datetime(applied.soft_target_boundary_utc) == pd.to_datetime(applied.next_midnight_utc)).all()
+        assert (applied.soft_target_cost_eur - 50 * (
+            applied.soft_target_forecast_energy_mwh - applied.soft_target_energy_mwh).abs()).abs().max() < 1e-6
+        assert solved.loc[~solved.soft_target_applied, "soft_target_cost_eur"].eq(0).all()
     orders = pd.read_csv(directory / "csv/xbid_requests.csv")
     assert len(orders) and orders.filled_mwh.eq(0).all()
     assert orders.requested_mwh.abs().max() > 0

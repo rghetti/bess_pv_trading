@@ -31,7 +31,7 @@ Across the 2,976 decision times, the median two-hour window contained 204 histor
 
 ## Reproduce the study
 
-From the checkout root, set `DATA_ROOT` to the project directory containing the curated farm data, selected TCN artifact, pinned auction and settlement snapshot, cached Chronos forecasts, and XBID catalog named in the [configuration](../../../configs/research/xbid_farm910_july.yaml). The first command prepares and verifies inputs. The second runs all five arms with two workers and two solver threads per worker, then audits the ledgers.
+The [run manifest](manifest.json) records revision `44b585281d83` for the original trajectories. Revision `d3a88848` contains the archived configuration and the reporting scripts below. The [current formulation](../../xbid_formulation.md) uses a two-hour horizon and a 6,000-cycle reference. From the checkout root, set `DATA_ROOT` to the project directory containing the curated farm data, selected TCN artifact, pinned auction and settlement snapshot, cached Chronos forecasts, and XBID catalog named in the configuration. The first command prepares and verifies inputs. The second runs all five arms with two workers and two solver threads per worker, then audits the ledgers.
 
 ```bash
 python scripts/run_xbid_participation.py --data-root "$DATA_ROOT"

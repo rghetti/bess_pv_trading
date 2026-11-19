@@ -17,6 +17,7 @@ The initial study assumptions are:
 | Cycling loss at 6,000 EFC | 17 percentage points | An explicit allocation of the specification's 20-point total loss, not an independently fitted cycling coefficient. The remaining 3 points are attributed to calendar loss over an illustrative roughly three-year accelerated test. Actual duration and allocation are unknown. |
 | Calendar loss | 1 percentage point per year | A fixed-rate illustrative allocation, not a measured universal LFP value. Temperature, SOC, nonlinear time dependence and storage conditions are omitted. |
 | End-of-life threshold | 80% SOH | Reporting and stopping assumption aligned with the cited cycle endpoint, not automatic replacement. |
+| Pack replacement price | USD 70/kWh, or EUR 60.153/kWh | BloombergNEF's 2025 global average for stationary storage packs. The study uses the publication-date ECB rate of 1.1637 USD/EUR, zero salvage and zero additional replacement cost. The estimate covers the pack only. [BloombergNEF 2025 survey](https://about.bnef.com/insights/clean-transport/lithium-ion-battery-pack-prices-fall-to-108-per-kilowatt-hour-despite-rising-metal-prices-bloombergnef/) · [9 December 2025 ECB rate](https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=OJ%3AC_202506387) |
 
 The allocated reference is internally consistent only under the assumed test
 duration: `17% cycling + 3 years * 1%/year = 20% total`. A cycle lasting four
@@ -54,3 +55,5 @@ each fraction of capacity loss once. This straight-line valuation assumes the
 same economic value for every unit of lost SOH and does not model augmentation,
 discounted replacement timing or full installed-system replacement costs. Do
 not use the cycle count independently as an additional financial penalty.
+
+The [farm 910 XBID study](xbid_formulation.md#wear-and-equivalent-cycles) uses the same pack price and 6,000 full internal cycles as inputs to its constant AC-throughput model. It spreads one pack replacement cost across the AC charge and discharge required for that lifetime. Only the linear-SOH studies separately allocate 17 percentage points of capacity loss to cycling and model calendar loss.

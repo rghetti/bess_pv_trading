@@ -178,7 +178,10 @@ def build_research_model(inputs):
             model.addConstr(energy[s, length] >= capacity
                 * inputs.hard_terminal_minimum_soc_percent / 100,
                 name=f"terminal_available_capacity_floor[s{s}]")
-        terminal[s] = _terminal_cost(model, inputs, energy[s, length], s, gp, capacity)
+        boundary = inputs.inventory_cost_index
+        inventory_capacity = (variables["naumann_capacity_mwh"][s, boundary]
+            if inputs.degradation.mode == "naumann_lfp" else battery.capacity_mwh)
+        terminal[s] = _terminal_cost(model, inputs, energy[s, boundary], s, gp, inventory_capacity)
         # Risk concerns pathwise monetary operating loss. Artificial imbalance
         # penalties and terminal salvage are deliberately excluded from this score.
         losses[s] = wear[s] + imports[s] - settlement[s]
@@ -316,10 +319,11 @@ def validate_research_plan(inputs, plan, tolerance=1e-6):
     settings = inputs.settings
     terminal = np.zeros(count)
     if settings.terminal_inventory_mode == "soft_target":
-        capacity = (plan.aging_arrays["naumann_capacity_mwh"][:, -1]
+        boundary = inputs.inventory_cost_index
+        capacity = (plan.aging_arrays["naumann_capacity_mwh"][:, boundary]
             if inputs.degradation.mode == "naumann_lfp" else battery.capacity_mwh)
         target = capacity * settings.terminal_soc_target_percent / 100
-        terminal = settings.terminal_inventory_penalty_eur_per_mwh * np.abs(energy[:, -1] - target)
+        terminal = settings.terminal_inventory_penalty_eur_per_mwh * np.abs(energy[:, boundary] - target)
     elif settings.terminal_inventory_mode == "linear_value":
         terminal = -settings.terminal_inventory_value_eur_per_mwh * energy[:, -1]
     elif settings.terminal_inventory_mode == "piecewise_linear":
