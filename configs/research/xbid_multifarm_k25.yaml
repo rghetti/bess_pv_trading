@@ -1,0 +1,171 @@
+# Four-farm calendar-year replay of the K25 all-day July XBID study.
+include: ../standard.yaml
+farm_id: 1
+forecast:
+  curated_realized:
+    enabled: true
+    dataset_root: data/farms/curated/reviewed_ghi_2025_to_2026_08
+  maximum_missing_realized_intervals: 0
+continuous_optimization:
+  start_date: '2026-01-01'
+  end_date: '2026-12-31'
+  context_end_date: '2026-12-31'
+  ida3_next_day_horizon: false
+  pin_tracker_forecast_replacement: true
+  terminal_soc_scope: each_delivery_day
+  terminal_soc_percent_by_month: {}
+  checkpoint_enabled: true
+  validation_diagnostics: failures_only
+  planning_modes:
+  - integrated
+  perfect_pv_reference: false
+  perfect_pv_reoptimize_at_each_auction: true
+  resume: false
+  output_root: outputs/xbid_participation
+  run_id: multifarm_2026_all_day_6000efc_k25
+  pv_ensemble:
+    enabled: false
+    zarr: null
+    member_count: null
+    planning_policy: deterministic
+  ida3_enforce_intermediate_soc: false
+state:
+  initial_soc_percent: 50.0
+  terminal_soc_percent: null
+  terminal_soc_min_percent: 40.0
+  initial_soc_basis: available_capacity
+  terminal_soc_basis: available_capacity
+solver:
+  threads: 2
+  time_limit_seconds: 60.0
+  mip_gap: 0.0001
+  feasibility_tolerance: 1.0e-05
+  integrality_tolerance: 1.0e-05
+pv:
+  direct_exceeds_ghi: clip_and_flag
+  forecast_replacement:
+    enabled: true
+    allow_retrospective_artifacts: true
+    models_by_farm:
+      '1':
+        name: four_cycle_bigru_extended_037
+        kind: reviewed_hpo
+        artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_1/result.json
+        available_at_utc: '2026-11-09T00:00:00Z'
+      '345':
+        name: four_cycle_bigru_core_025
+        kind: reviewed_hpo
+        artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_345/result.json
+        available_at_utc: '2026-11-09T00:00:00Z'
+      '901':
+        name: four_cycle_tcn_extended_021
+        kind: reviewed_hpo
+        artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_901/result.json
+        available_at_utc: '2026-11-09T00:00:00Z'
+      '910':
+        name: four_cycle_tcn_core_029
+        kind: reviewed_hpo
+        artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_910/result.json
+        available_at_utc: '2026-11-09T00:00:00Z'
+trading:
+  optimize_imbalances: false
+execution:
+  validation_physical_absolute_tolerance: 0.00015
+  validation_battery_energy_balance_tolerance_mwh: 0.0002
+  validation_integrality_tolerance: 1.5e-05
+  dispatch_policy: track_committed_grid
+  infeasible_auction_policy: previous_plan
+  save_infeasibility_diagnostics: true
+  mpc_curtailment_recovery: false
+settlement:
+  enabled: true
+  database_path: outputs/chronos_ablation_soh_202604_202608/inputs/market_replay.duckdb
+experiment_outputs:
+  overwrite_existing: false
+  plots: false
+  save_model_files: false
+gme_oracle_experiment:
+  study_id: null
+  delivery_day: null
+  timezone: Europe/Rome
+  price_database: outputs/chronos_ablation_soh_202604_202608/inputs/market_replay.duckdb
+  provider: gme
+  zone: NORD
+  auction_datasets:
+    DA:
+      dataset: day_ahead_prices
+      native_interval_minutes: null
+    IDA1:
+      dataset: ida1_prices
+      native_interval_minutes: 15
+    IDA2:
+      dataset: ida2_prices
+      native_interval_minutes: 15
+    IDA3:
+      dataset: ida3_prices
+      native_interval_minutes: 15
+  missing_auction_policy: skip_if_no_products_fail_if_partial
+  price_information: causal_forecast
+  auction_planning_mode: integrated
+  decision_resolution_minutes: 15
+  price_display_resolution_minutes: 15
+  participating_auctions:
+  - DA
+  - IDA1
+  - IDA2
+  - IDA3
+energy_price_forecast:
+  auction_enabled: true
+  chronos_database: outputs/chronos_throughput_jan_aug2026/inputs/chronos_forecasts.duckdb
+  settlement_enabled: false
+  artifacts: {}
+  seed: 17
+research_information:
+  pv_updates: latest
+  price_updates: latest
+realtime_scenarios:
+  dependence: raw
+  reduce_to: null
+degradation:
+  model: throughput
+  cost_eur_per_mwh_throughput: null
+  assumptions: >
+    Amortize the 2025 BNEF stationary-storage pack replacement price over 6000 full
+    nominal internal-energy cycles. The 280 Ah LFP cell reference specifies at least
+    6000 cycles at 100% depth of discharge to 80% residual capacity. The study holds
+    capacity fixed and prices AC charge plus discharge using the configured efficiencies.
+  throughput_lifetime:
+    cycle_life: 6000
+    reference_depth_of_discharge: 1.0
+    end_of_life_capacity_fraction: 0.8
+    source: https://www.lvwo-energy.com/Content/upload/PDF/2020543126/Container-energy-storage-system.pdf
+    scope: illustrative_280Ah_LFP_cell_reference_applied_to_generic_pack_price
+battery:
+  daily_cycle_limit_efc: 2.0
+  daily_cycle_timezone: Europe/Rome
+  daily_cycle_limit_scope: auction_only
+market:
+  # Apply the study auction clocks for the full calendar year. Source coverage
+  # is checked independently before any replay begins.
+  valid_to: '2026-12-31'
+  decision_buffer_minutes: 15.0
+realtime_mpc:
+  current_pv_information: forecast
+  planning_objective: imbalance_and_costs
+  planning_imbalance_penalty_eur_per_mwh: 500.0
+  first_interval_priority: weighted
+  first_interval_weight: 25.0
+  terminal_inventory_mode: soft_target
+  terminal_soc_target_percent: 50.0
+  terminal_inventory_penalty_eur_per_mwh: 50.0
+  solver_time_limit_seconds: 10.0
+xbid:
+  enabled: true
+  database: data/api/market_gate_vwap.duckdb
+  horizon_minutes: 120
+  planning_horizon_policy: legacy_remainder_of_day
+  terminal_soc_policy: legacy_horizon_end
+  seeds:
+  - 43
+  - 44
+  - 45

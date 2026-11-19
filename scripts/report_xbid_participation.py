@@ -1,4 +1,4 @@
-"""Audit realized market, battery and simulated XBID ledgers for the farm-910 study."""
+"""Audit NORD physical, auction and simulated XBID ledgers and report the July comparison."""
 
 import argparse
 import hashlib
@@ -45,21 +45,21 @@ def utc(series):
 
 
 def open_session(cutoff, delivery):
-    """Reconstruct July's three half-open NORD sessions in Italian civil time."""
+    """Reconstruct the supported Italian sessions using local wall clocks, also across DST."""
     local = delivery.dt.tz_convert(ZONE)
-    midnight = local.dt.normalize()
+    midnight = local.dt.tz_localize(None).dt.normalize()
     previous = midnight - pd.Timedelta(days=1)
-    first = previous + pd.Timedelta(hours=15, minutes=30)
-    second = previous + pd.Timedelta(hours=22, minutes=30)
-    third = midnight + pd.Timedelta(hours=10, minutes=30)
-    closing = delivery - pd.Timedelta(minutes=30)
-    midnight_cut = midnight + pd.Timedelta(hours=9, minutes=40)
+    def wall(day, hour, minute=0):
+        return (day + pd.Timedelta(hours=hour, minutes=minute)).dt.tz_localize(ZONE).dt.tz_convert("UTC")
+    first, second, third = wall(previous, 15, 30), wall(previous, 22, 30), wall(midnight, 10, 30)
+    shorter_gate = local.ge(pd.Timestamp("2026-01-14 10:45", tz=ZONE))
+    closing = delivery - pd.to_timedelta(np.where(shorter_gate, 30, 60), unit="min")
     early = local.dt.hour < 12
-    phase1 = cutoff.ge(first) & cutoff.lt(previous + pd.Timedelta(hours=21, minutes=40))
-    phase2 = cutoff.ge(second) & (early | cutoff.lt(midnight_cut))
-    phase3 = ~early & cutoff.ge(third)
-    return (cutoff.lt(closing) & (phase1 | phase2 | phase3),
-            first.where(phase1, second.where(phase2, third)).dt.tz_convert("UTC"))
+    phase1 = cutoff.ge(first) & cutoff.lt(wall(previous, 21, 40))
+    phase2 = cutoff.ge(second) & cutoff.lt(closing.where(early, wall(midnight, 9, 40)))
+    early_stop = midnight.eq(pd.Timestamp("2026-01-31"))
+    phase3 = ~early & cutoff.ge(third) & cutoff.lt(closing) & (~early_stop | cutoff.lt(wall(midnight, 13)))
+    return phase1 | phase2 | phase3, first.where(phase1, second.where(phase2, third))
 
 
 def phase_start(cutoff, delivery):
@@ -139,6 +139,10 @@ def check_requests(requests, fills, decisions, dispatch, auctions, config, overl
     check(not cuts.duplicated().any(), "Duplicate advisory decisions")
     check(pd.Index(cuts).sort_values().equals(pd.Index(utc(dispatch.start)).sort_values()),
           "Expected one XBID decision record per delivery quarter")
+    if "open_products" in decisions:
+        counts = requests.groupby(utc(requests.cutoff_utc)).size().reindex(cuts, fill_value=0)
+        close(counts, decisions.open_products.where(decisions.has_plan.eq(True), 0),
+              "Wrong request count for solved open XBID products")
     if requests.empty:
         check(fills.empty, "Fills exist without requests")
         return
@@ -221,6 +225,10 @@ def check_ida3_evidence(plans, auctions, decisions, requests, recorded, horizon_
     ida2 = plans.loc[plans.auction.eq("IDA2")].set_index("interval_id").reindex(submissions.index)
     check(ida2.optimizer_cutoff_utc.notna() & utc(ida2.optimizer_cutoff_utc).eq(submissions.IDA2),
           "Eligible provisional product missing its IDA2 snapshot")
+    # An entirely cancelled IDA3 date range emits no planned-trade column for that auction.
+    if "planned_trade_IDA3_mwh" not in ida2:
+        check(submissions.empty, "Eligible IDA2 snapshot lacks its IDA3 forecast")
+        ida2["planned_trade_IDA3_mwh"] = pd.Series(dtype=float)
     source = submissions.assign(provisional_ida3_source_cutoff_utc=utc(ida2.optimizer_cutoff_utc),
                                 provisional_ida3_mwh=ida2.planned_trade_IDA3_mwh).reset_index()
     source["delivery"] = utc(source.interval_id)
@@ -475,6 +483,8 @@ def check_market_prices(config, dispatch, auctions):
     """Compare the ledger to each cleared product and the actual NORD settlement series."""
     root = Path(config["_project_root"])
     market = config["gme_oracle_experiment"]
+    check(market.get("zone", "NORD") == "NORD" and market.get("timezone", ZONE) == ZONE,
+          "XBID audit supports NORD and Europe/Rome delivery dates")
     catalog = root / market["price_database"]
     settlement = root / config["settlement"]["database_path"]
     check(catalog == settlement, "Expected common pinned settlement and auction catalog")
@@ -495,14 +505,23 @@ def check_market_prices(config, dispatch, auctions):
         binding = pd.Series(selected.price_eur_per_mwh.to_numpy(), index=utc(selected.interval_id))
         dataset = market["auction_datasets"][name]["dataset"]
         expected = series[dataset].dropna() if dataset in series else pd.Series(dtype=float)
+        if name == "DA" and len(expected):
+            # Before the switch, one hourly native award price applies to four delivery quarters.
+            hourly = expected.index < pd.Timestamp("2025-10-01", tz=ZONE)
+            hours = expected.loc[hourly]
+            check((hours.index.minute == 0), "Pre-switch DA series contains non-hourly native prices")
+            if len(hours):
+                expected = pd.concat([expected.loc[~hourly], *(hours.set_axis(hours.index + pd.Timedelta(minutes=m))
+                                      for m in (0, 15, 30, 45))])
         check(binding.index.is_unique and len(binding) == len(expected), "Missing or duplicated binding " + name + " products")
         close(binding.sort_index(), expected.reindex(binding.sort_index().index),
               "Auction prices differ from the pinned GME products for " + name)
 
 
-def check_chronos_prices(root, arm, config, auctions):
+def check_chronos_prices(root, arm, config, auctions, provider=None):
     """Cross-check every attempted auction's information set with the pinned model database."""
-    provider = json.loads((root / "json/input_provenance.json").read_text())["energy_price_forecasts"]
+    if provider is None:
+        provider = json.loads((root / "json/input_provenance.json").read_text())["energy_price_forecasts"]
     catalog = Path(config["_project_root"]) / config["energy_price_forecast"]["chronos_database"]
     with catalog.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -560,12 +579,14 @@ def check_chronos_prices(root, arm, config, auctions):
             "unique_gate_target_requests":len(requests_by_gate)}
 
 
-def audit_arm(root, label):
+def audit_arm(root, label, *, forecast_provider=None):
     arm = root / "runs" / label
     config = json.loads((root / "arm_configs" / (label + ".json")).read_text())
     check(json.loads((arm / "json/manifest.json").read_text())["status"] == "complete", "Replay incomplete")
     csv = arm / "csv"
-    d = pd.read_csv(csv / "realized_dispatch.csv")
+    # The multi-period audit verifies the original per-quarter PV and price array hashes.
+    d = pd.read_csv(csv / "realized_dispatch.csv",
+                    float_precision="round_trip" if forecast_provider is not None else None)
     trades = pd.read_csv(csv / "accepted_trades.csv", dtype={"trade_id": str})
     battery_parameters = battery_parameters_from_config(config["battery"])
     wear = check_physics(d, config, battery_parameters)
@@ -599,8 +620,12 @@ def audit_arm(root, label):
     enabled = "_xbid_" in label
     seed = int(label.rsplit("_",1)[1]) if enabled else None
     request_daily = pd.DataFrame()
-    extra = {"chronos":check_chronos_prices(root, arm, config, auctions),
+    extra = {"chronos":check_chronos_prices(root, arm, config, auctions, forecast_provider),
              "wear_eur_per_mwh_ac_throughput":float(wear)}
+    if forecast_provider is not None:
+        extra["auction_products_by_day"] = {
+            day: frame.groupby("auction").size().to_dict() for day, frame in auctions.groupby("delivery_day")
+        }
     battery = config["battery"]
     if battery.get("daily_cycle_limit_efc") is not None:
         plans = pd.read_csv(csv / "expected_dispatch_plans.csv")
@@ -632,7 +657,8 @@ def audit_arm(root, label):
             cutoff = utc(solved.cutoff_utc)
             lag = pd.Timedelta(hours=config["source"]["availability_lag_hours"])
             check(available.eq(issue + lag) & available.le(cutoff), "Ineligible advisory weather vintage")
-            check(issue.eq((cutoff-lag).dt.floor("6h")), "Adviser missed the latest released weather issue")
+            cadence = pd.Timedelta(hours=config["source"]["cycle_cadence_hours"])
+            check(issue.eq((cutoff-lag).dt.floor(cadence)), "Adviser missed the latest released weather issue")
             check(solved.model_issue_context_hours.eq(48) & solved.model_issue_context_weather_sha256.str.fullmatch("[0-9a-f]{64}"),
                   "Incomplete advisory model issue context")
             extra.update(verified_advisory_forecasts=len(solved), forecast_model=model["name"])
@@ -656,7 +682,7 @@ def audit_arm(root, label):
         database = Path(config["_project_root"]) / config["xbid"]["database"]
         check_source_fills(fills, database)
         overlay = None
-        if label in ALL_AUCTION_ARMS[1:]:
+        if label.startswith("all_auctions_xbid_"):
             if battery.get("daily_cycle_limit_efc") is None:
                 plans = pd.read_csv(csv / "expected_dispatch_plans.csv")
             overlay, extra["ida3_planning"] = check_ida3_evidence(plans, auctions, decisions, requests,
