@@ -1,0 +1,31 @@
+{
+  "arm": "all_auctions",
+  "source_run": "july_2026",
+  "source_git_revision": "44b585281d83e6a75e8a8436255a4b7c9fdf4355",
+  "config_fingerprint": "644ab9c06d921a08c4013d8e0524e4c2a77d50499cdfbe9869218a6030b4ce3f",
+  "input_fingerprint": "f7e3a929979e9bf524d0df92aaf41b12ce088969221d31750a710f1cdb666f51",
+  "prepared_sha256": "714d6fdff950aa5087f81f9c79a54b22d21c282feb41da6f142ac0e958dce28a",
+  "files_sha256": {
+    "csv/accepted_trades.csv": "351c652df5f7c8dd5e2fba4fbce7b5b85aeb3d3de07c504e2c68631570252590",
+    "csv/daily_kpis.csv": "aea33fc32cc7a0fd1a901ffd9eb4f1c7ccdc10ab5a4238d1fdd540b266df70b4",
+    "csv/expected_dispatch_plans.csv": "b741057ae765a28bb8645a3b9b98af9d8707f1566d33517f8a69010aa408e981",
+    "csv/pv_forecast_inputs.csv": "eb3e4d7f8b575fee4696ea9bd117d1343856bc72f8c0ea72203beaf58d83f3b8",
+    "csv/pv_power_allocation.csv": "73bdf8ce83b8aa517672c6773d95cd2a1abc07e248ea42b985522cb582da2c6d",
+    "csv/realized_dispatch.csv": "c5c8857d51ff7b0a2488c9a5c19ba8728521a81b42915aa02025115d2e7c80f1",
+    "csv/revenue_energy_daily.csv": "231fd0f7eb5e7fc6ae5e575191ed974faafed48179c345bd0b85f79e614be764",
+    "csv/revenue_energy_monthly.csv": "0365a7ed08bc705d510a7c6ab94ae0146d30a6990ed5309c51c72676932cfb0b",
+    "csv/state_projections.csv": "16d08ff7f3811da0e0fb89f788edd00833c93e8494afd0d75cb35939eeaf6051",
+    "json/accepted_trades.json": "70cdbf88acceed4d56343bb8a797fffae898900c786cf53216b4c07ec5b42bf7",
+    "json/checkpoint.json": "3c18d27d9ee6fe0a63098b1d5eee8f9a38c48f6f5557df174bf8f9868a273555",
+    "json/event_trace.json": "3c33793ecf2e35f99ecbb983662246d9cd2adcb35ab0fbf34cd49513686e8a8c",
+    "json/kpis.json": "04786b43245ec7b7ec94538f02e026070e26cc7ce704c8be89b0f479926ee8c4",
+    "json/manifest.json": "cb1e68d3b15d46e8d041aa65093c9832e7d1b4800c2c2a1adb64aab5e4cb9ccd",
+    "json/optimization_attempts.json": "55e1d494123a5c2911a1c010e49014f219252ed5ab55dac5a6307f1deca52701",
+    "json/optimization_timing.json": "bff7caf6b099a1b1ca204c560dc32f3781e05097b41f3df93ed33edd0e420297",
+    "json/price_publications.json": "dc6be9a9697340970180e28479f439d43f22568de59c119dd9f8fa4ad0390554",
+    "json/replay_identity.json": "83b54f90eddf742206b9052d3a88517ec2d99ed9a46eed941b235ef671e00aef",
+    "json/solves.json": "55e1d494123a5c2911a1c010e49014f219252ed5ab55dac5a6307f1deca52701",
+    "json/state_projections.json": "c85fd032a22c369ec24eae3c809eb9d5f66ccf6d6e37422ad508b6731f402dee",
+    "json/study_config.json": "f8942e2dbd786d69e7e2e39bb10e46f9597f081e7395a1dc068cced13f598ffd"
+  }
+}

@@ -13,10 +13,15 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bess_pv_trading.optimization.degradation import degradation_settings_from_config
+from bess_pv_trading.simulation.chronos_price_database import file_sha256
+from bess_pv_trading.simulation.continuous import _configuration_fingerprint
 
 
 ARMS = ("da_only", "all_auctions", "da_xbid_43", "da_xbid_44", "da_xbid_45")
 LABELS = ("DA only", "DA + IDA1–3", "DA + XBID 43", "DA + XBID 44", "DA + XBID 45")
+ALL_AUCTION_ARMS = ("all_auctions", "all_auctions_xbid_43", "all_auctions_xbid_44", "all_auctions_xbid_45")
+DISPLAY = dict(zip(ARMS, LABELS))
+DISPLAY.update({name: f"DA + IDA1–3 + XBID {name.rsplit('_',1)[1]}" for name in ALL_AUCTION_ARMS[1:]})
 KEY = ["cutoff_utc", "interval_id"]
 LOT_MWH = 0.025
 ZONE = "Europe/Rome"
@@ -37,7 +42,7 @@ def utc(series):
     return pd.to_datetime(series, utc=True, format="mixed")
 
 
-def phase_start(cutoff, delivery):
+def open_session(cutoff, delivery):
     """Reconstruct July's three half-open NORD sessions in Italian civil time."""
     local = delivery.dt.tz_convert(ZONE)
     midnight = local.dt.normalize()
@@ -51,8 +56,14 @@ def phase_start(cutoff, delivery):
     phase1 = cutoff.ge(first) & cutoff.lt(previous + pd.Timedelta(hours=21, minutes=40))
     phase2 = cutoff.ge(second) & (early | cutoff.lt(midnight_cut))
     phase3 = ~early & cutoff.ge(third)
-    check(cutoff.lt(closing) & (phase1 | phase2 | phase3), "XBID action outside its open session")
-    return first.where(phase1, second.where(phase2, third)).dt.tz_convert("UTC")
+    return (cutoff.lt(closing) & (phase1 | phase2 | phase3),
+            first.where(phase1, second.where(phase2, third)).dt.tz_convert("UTC"))
+
+
+def phase_start(cutoff, delivery):
+    active, opening = open_session(cutoff, delivery)
+    check(active, "XBID action outside its open session")
+    return opening
 
 
 def check_source_fills(fills, database):
@@ -120,7 +131,7 @@ def check_source_fills(fills, database):
     close(fills.cashflow_eur, fills.signed_mwh * fills.price_eur_per_mwh, "XBID gross cash mismatch")
 
 
-def check_requests(requests, fills, decisions, dispatch, auctions, config):
+def check_requests(requests, fills, decisions, dispatch, auctions, config, overlay=None):
     """Rebuild every pre-decision signed position and tie order intentions to executions."""
     cuts = utc(decisions.cutoff_utc)
     check(not cuts.duplicated().any(), "Duplicate advisory decisions")
@@ -156,24 +167,118 @@ def check_requests(requests, fills, decisions, dispatch, auctions, config):
     check((requests.requested_mwh * matched).ge(-1e-10), "Fill opposes requested correction")
     check(matched.abs().le(requests.available_mwh + 1e-8), "Fill exceeds available volume")
     check(matched.abs().le(requests.requested_mwh.abs() + 1e-8), "Fill exceeds requested volume")
-    # XBID arms participate in DA only. For the two-hour horizon DA has already been submitted.
-    da = auctions.set_index("interval_id")
     req_products = requests.index.get_level_values("interval_id")
-    check(req_products.isin(da.index), "XBID candidate lacks its DA commitment")
-    check(utc(da.submission_time).reindex(req_products).array <= requests.index.get_level_values("cutoff_utc"),
-          "An XBID request used an unsubmitted DA commitment")
-    initial = da.quantity_mwh.reindex(req_products).to_numpy()
-    binding = initial + matched.groupby(level="interval_id").cumsum() - matched
+    cuts = requests.index.get_level_values("cutoff_utc")
+    binding = matched.groupby(level="interval_id").cumsum() - matched
+    for _, venue in auctions.groupby("auction"):
+        rows = venue.set_index("interval_id").reindex(req_products)
+        # Submitted auction quantities are binding before publication; later submissions are invisible.
+        binding += rows.quantity_mwh.where(utc(rows.submission_time).array <= cuts, 0.).to_numpy()
     close(requests.binding_position_mwh, binding, "Pre-decision position contains an unmatched order")
+    planning = binding
+    if "provisional_ida3_mwh" in requests:
+        planning = binding + requests.provisional_ida3_mwh
+        close(requests.planning_position_mwh, planning, "Incorrect provisional planning position")
+        if overlay is not None:
+            forecast = overlay.reindex(requests.index)
+            close(requests.provisional_ida3_mwh, forecast.provisional_ida3_mwh.fillna(0),
+                  "Unverified provisional IDA3 appeared in tradable residual")
+            active = forecast.provisional_ida3_mwh.notna()
+            check(requests.provisional_ida3_source_auction.eq("IDA2").eq(active),
+                  "XBID request has wrong provisional source")
+            check(requests.provisional_ida3_source_cutoff_utc.isna().eq(~active),
+                  "XBID request has wrong provisional source cutoff")
+            check(utc(requests.loc[active, "provisional_ida3_source_cutoff_utc"]).eq(
+                utc(forecast.loc[active, "provisional_ida3_source_cutoff_utc"])), "Incorrect provisional IDA2 issue")
+    elif overlay is not None:
+        raise ValueError("All-auction XBID requests lack provisional planning evidence")
     headroom = np.maximum(0., 0.25 * config["plant"]["poi_export_mw"] - requests.planned_grid_mwh)
     close(requests.poi_headroom_mwh, headroom, "Incorrect planned export headroom")
     recoverable = np.minimum(headroom, requests.planned_curtailment_mwh)
     close(requests.recoverable_curtailment_mwh, recoverable, "Wrong recoverable curtailment")
-    close(requests.residual_mwh, requests.planned_grid_mwh - binding, "Incorrect forecast residual")
+    close(requests.residual_mwh, requests.planned_grid_mwh - planning, "Incorrect forecast residual")
     desired = requests.residual_mwh + recoverable
     close(requests.desired_mwh, desired, "Desired correction differs from residual and recoverable curtailment")
+    if "binding_limited_desired_mwh" in requests:
+        desired = np.clip(desired, -config["plant"]["poi_import_mw"] * 0.25 - binding,
+                          config["plant"]["poi_export_mw"] * 0.25 - binding)
+        close(requests.binding_limited_desired_mwh, desired, "Filling the order would violate the binding POI limit")
     rounded = np.sign(desired) * np.floor(np.abs(desired) / LOT_MWH + 1e-10) * LOT_MWH
     close(requests.requested_mwh, rounded, "Request fails market-lot rounding")
+
+
+def check_ida3_evidence(plans, auctions, decisions, requests, recorded, horizon_minutes=120):
+    """Rebuild every eligible provisional quantity in the actual solved horizon, across midnight."""
+    solved = decisions.loc[decisions.horizon_start_utc.notna()].copy()
+    check(~solved.cutoff_utc.duplicated(), "Repeated provisional advisory decision")
+    solved["cutoff_utc"] = utc(solved.cutoff_utc)
+    solved["start"] = utc(solved.horizon_start_utc)
+    solved["end"] = utc(solved.horizon_end_utc)
+    submissions = auctions.assign(submitted=utc(auctions.submission_time)).pivot(
+        index="interval_id", columns="auction", values="submitted").reindex(columns=["IDA2","IDA3"]).dropna()
+    ida2 = plans.loc[plans.auction.eq("IDA2")].set_index("interval_id").reindex(submissions.index)
+    check(ida2.optimizer_cutoff_utc.notna() & utc(ida2.optimizer_cutoff_utc).eq(submissions.IDA2),
+          "Eligible provisional product missing its IDA2 snapshot")
+    source = submissions.assign(provisional_ida3_source_cutoff_utc=utc(ida2.optimizer_cutoff_utc),
+                                provisional_ida3_mwh=ida2.planned_trade_IDA3_mwh).reset_index()
+    source["delivery"] = utc(source.interval_id)
+    expected = []
+    for _, book in source.groupby(["IDA2","IDA3"]):
+        first = book.iloc[0]
+        valid = solved.loc[solved.cutoff_utc.ge(first.IDA2) & solved.cutoff_utc.lt(first.IDA3)]
+        candidates = valid[["cutoff_utc","start","end"]].merge(book, how="cross")
+        within = candidates.delivery.ge(candidates.start) & candidates.delivery.lt(candidates.end)
+        expected.append(candidates.loc[within, [*KEY, "provisional_ida3_mwh","provisional_ida3_source_cutoff_utc"]])
+    cols = [*KEY, "provisional_ida3_mwh","provisional_ida3_source_cutoff_utc"]
+    fills = recorded.copy()
+    fills["cutoff_utc"] = utc(fills.cutoff_utc)
+    actual = fills.set_index(KEY).sort_index()
+    theory = pd.concat(expected, ignore_index=True) if expected else fills.iloc[:0][cols]
+    theory = theory.set_index(KEY).sort_index()
+    check(actual.index.is_unique and len(actual) == len(theory) and actual.index.isin(theory.index).all(),
+          "Incorrect set of provisional IDA3 advisory products")
+    close(actual.provisional_ida3_mwh, theory.provisional_ida3_mwh, "Incorrect incremental IDA3 forecast")
+    check(actual.provisional_ida3_source_auction.eq("IDA2"), "Provisional volume lacks IDA2 provenance")
+    check(np.array_equal(utc(actual.provisional_ida3_source_cutoff_utc), utc(theory.provisional_ida3_source_cutoff_utc)),
+          "Provisional decision used the wrong IDA2 snapshot")
+    check(np.array_equal(utc(actual.delivery_start_utc), utc(actual.index.get_level_values("interval_id"))),
+          "Provisional delivery timestamp differs from product")
+    value = theory.provisional_ida3_mwh
+    groups = value.groupby(level="cutoff_utc")
+    gross = value.abs().groupby(level="cutoff_utc").sum()
+    if len(solved):
+        ds = solved.set_index("cutoff_utc")
+        for name, agg in (("provisional_ida3_products", groups.size()),
+                          ("provisional_ida3_signed_mwh", groups.sum()), ("provisional_ida3_gross_mwh", gross)):
+            close(ds[name], agg.reindex(ds.index, fill_value=0), "Incorrect advisory evidence " + name)
+        if "provisional_ida3_source_cutoffs_utc" in ds:
+            recorded_cutoffs = ds.provisional_ida3_source_cutoffs_utc.fillna("")
+            source_cutoffs = theory.groupby(level="cutoff_utc").provisional_ida3_source_cutoff_utc.agg(
+                lambda stamps: ",".join(t.isoformat() for t in sorted(set(stamps))))
+            check(recorded_cutoffs.eq(source_cutoffs.reindex(ds.index, fill_value="")),
+                  "Decision used the wrong provisional source gate time")
+    cuts = value.index.get_level_values("cutoff_utc").to_series(index=value.index)
+    starts = utc(value.index.get_level_values("interval_id")).to_series(index=value.index)
+    active_session, _ = open_session(cuts, starts)
+    direct = value.loc[active_session & starts.le(cuts + pd.Timedelta(minutes=horizon_minutes))]
+    if "has_plan" in solved:
+        successful = solved.loc[solved.has_plan.eq(True), "cutoff_utc"]
+        direct_orders = direct.loc[direct.index.get_level_values("cutoff_utc").isin(successful)]
+        req_keys = requests.assign(cutoff_utc=utc(requests.cutoff_utc)).set_index(KEY).index
+        check(direct_orders.index.isin(req_keys).all(), "Missing tradable product after provisional advisory solve")
+    if len(solved):
+        for name, agg in (("tradable_provisional_ida3_products", direct.groupby(level="cutoff_utc").size()),
+                          ("tradable_provisional_ida3_signed_mwh", direct.groupby(level="cutoff_utc").sum()),
+                          ("tradable_provisional_ida3_gross_mwh", direct.abs().groupby(level="cutoff_utc").sum())):
+            close(ds[name], agg.reindex(ds.index, fill_value=0), "Incorrect tradable provisional evidence " + name)
+    metrics = {"active_decisions":len(gross), "active_decisions_with_nonzero_volume":int(gross.gt(1e-8).sum()),
+               "eligible_decision_product_pairs":len(theory),"distinct_eligible_delivery_products":int(
+                   theory.index.get_level_values("interval_id").nunique()),
+               "gross_mwh_across_decision_product_pairs":float(value.abs().sum()),
+               "maximum_gross_mwh_per_decision":float(gross.max()) if len(gross) else 0.,
+               "maximum_absolute_mwh_per_product":float(value.abs().max()) if len(value) else 0.,
+               "eligible_tradable_pairs":len(direct),"gross_mwh_on_tradable_pairs":float(direct.abs().sum())}
+    return theory, metrics
 
 
 def check_physics(d, config):
@@ -337,7 +442,7 @@ def check_chronos_prices(root, arm, config, auctions):
     check(curve_index.index.is_unique, "Multiple Chronos request identities for one gate and delivery day")
     days = auctions.assign(submitted=utc(auctions.submission_time), published=utc(auctions.publication_time))
     sessions = days.groupby(["delivery_day","auction"]).agg(submitted=("submitted","first"), published=("published","first"))
-    seen, da_requests = set(), {}
+    seen, da_requests, requests_by_gate = set(), {}, {}
     forecast_count, known_count = 0, 0
     attempts = json.loads((arm / "json/optimization_attempts.json").read_text())
     for attempt in attempts:
@@ -363,11 +468,14 @@ def check_chronos_prices(root, arm, config, auctions):
                   and info["run_identity"] == curve.run_identity, "Auction attempt differs from the gate-specific Chronos request")
             if target == gate == "DA":
                 da_requests[day] = curve.request_sha256
+            requests_by_gate[f"{day}/{gate}/{target}"] = curve.request_sha256
             forecast_count += 1
     check(seen == set(sessions.index), "Missing attempted auction decisions in Chronos audit")
     return {"provider":"chronos2_gate_database", "point":"median_0.5", "database_sha256":digest,
             "attempts":len(attempts), "verified_chronos_curves":forecast_count,
-            "already_published_curves":known_count, "da_requests_by_delivery_day":da_requests}
+            "already_published_curves":known_count, "da_requests_by_delivery_day":da_requests,
+            "requests_sha256":hashlib.sha256(json.dumps(requests_by_gate, sort_keys=True).encode()).hexdigest(),
+            "unique_gate_target_requests":len(requests_by_gate)}
 
 
 def audit_arm(root, label):
@@ -383,7 +491,7 @@ def audit_arm(root, label):
     close(trades.cashflow_eur, trades.quantity_mwh * trades.price_eur_per_mwh, "Trade cash differs from qty × price")
     auctions = trades.loc[trades.auction.ne("XBID")]
     xbid = trades.loc[trades.auction.eq("XBID")]
-    check(auctions.auction.isin({"DA", "IDA1", "IDA2", "IDA3"} if label == "all_auctions" else {"DA"}),
+    check(auctions.auction.isin({"DA", "IDA1", "IDA2", "IDA3"} if label.startswith("all_auctions") else {"DA"}),
           "Unexpected auction for this arm")
     check(utc(auctions.submission_time).lt(utc(auctions.publication_time)) & utc(auctions.submission_time).lt(utc(auctions.interval_id)),
           "Auction publication or delivery preceded submission")
@@ -405,7 +513,7 @@ def audit_arm(root, label):
     close(d.import_fee_eur, (-d.grid_mw).clip(lower=0) * .25 * config["trading"]["grid_import_fee_eur_per_mwh"], "Import fee mismatch")
     net = ac + xc + settlement - fees - d.import_fee_eur - d.degradation_eur - d.imbalance_penalty_eur
     close(d.net_profit_eur, net, "Realized profit mismatch")
-    enabled = label.startswith("da_xbid_")
+    enabled = "_xbid_" in label
     seed = int(label.rsplit("_",1)[1]) if enabled else None
     request_daily = pd.DataFrame()
     extra = {"chronos":check_chronos_prices(root, arm, config, auctions)}
@@ -441,6 +549,9 @@ def audit_arm(root, label):
             check(solved.model_issue_context_hours.eq(48) & solved.model_issue_context_weather_sha256.str.fullmatch("[0-9a-f]{64}"),
                   "Incomplete advisory model issue context")
             extra.update(verified_advisory_forecasts=len(solved), forecast_model=model["name"])
+            close(solved.current_binding_position_mwh,
+                  solved.current_interval_id.map(d.set_index("interval_id").net_position_mwh),
+                  "Advisory projection used a provisional commitment in the locked current quarter")
         close(d.auction_position_mwh, aq, "Auction position mismatch")
         close(d.xbid_position_mwh, xq, "XBID position mismatch")
         close(d.xbid_cashflow_eur, xc, "XBID cash differs from per-product trade ledger")
@@ -457,7 +568,13 @@ def audit_arm(root, label):
             close(fills[source], booked[expected], "XBID booking differs from matched leg")
         database = Path(config["_project_root"]) / config["xbid"]["database"]
         check_source_fills(fills, database)
-        check_requests(requests, fills, decisions, d, auctions, config)
+        overlay = None
+        if label in ALL_AUCTION_ARMS[1:]:
+            if battery.get("daily_cycle_limit_efc") is None:
+                plans = pd.read_csv(csv / "expected_dispatch_plans.csv")
+            overlay, extra["ida3_planning"] = check_ida3_evidence(plans, auctions, decisions, requests,
+                pd.read_csv(csv / "xbid_provisional_ida3.csv"), config["xbid"]["horizon_minutes"])
+        check_requests(requests, fills, decisions, d, auctions, config, overlay)
         valid = requests.loc[requests.requested_mwh.ne(0)].copy()
         valid["delivery_day"] = utc(valid.delivery_start_utc).dt.tz_convert(ZONE).dt.strftime("%Y-%m-%d")
         valid["requested_lots_mwh"] = valid.requested_mwh.abs()
@@ -480,7 +597,11 @@ def audit_arm(root, label):
         auction_cash_eur=ac, xbid_cash_eur=xc, imbalance_cash_eur=settlement,
         imbalance_penalty_eur=d.imbalance_penalty_eur, net_profit_eur=net))
     for venue in ("DA","IDA1","IDA2","IDA3"):
-        daily[venue.lower()+"_cash_eur"] = venue_volumes(d, auctions.loc[auctions.auction.eq(venue)], "cashflow_eur")
+        venue_trades = auctions.loc[auctions.auction.eq(venue)]
+        daily[venue.lower()+"_cash_eur"] = venue_volumes(d, venue_trades, "cashflow_eur")
+        daily[venue.lower()+"_sold_mwh"] = venue_volumes(d, venue_trades.loc[venue_trades.quantity_mwh.gt(0)], "quantity_mwh")
+        daily[venue.lower()+"_bought_mwh"] = -venue_volumes(d, venue_trades.loc[venue_trades.quantity_mwh.lt(0)], "quantity_mwh")
+    daily["auction_gross_mwh"] = d.interval_id.map(auctions.quantity_mwh.abs().groupby(auctions.interval_id).sum()).fillna(0.)
     daily["xbid_bought_mwh"] = venue_volumes(d, xbid.loc[xbid.quantity_mwh.lt(0)], "quantity_mwh").abs()
     daily["xbid_sold_mwh"] = venue_volumes(d, xbid.loc[xbid.quantity_mwh.gt(0)], "quantity_mwh")
     daily["xbid_buy_cash_eur"] = venue_volumes(d, xbid.loc[xbid.quantity_mwh.lt(0)], "cashflow_eur")
@@ -489,6 +610,7 @@ def audit_arm(root, label):
     for name in ("requested_mwh","requests","full_requests","partial_requests","unfilled_requests"):
         daily[name] = daily[name].fillna(0) if name in daily else 0
     daily["filled_mwh"] = daily.xbid_bought_mwh + daily.xbid_sold_mwh
+    daily["total_gross_traded_mwh"] = daily.auction_gross_mwh + daily.filled_mwh
     daily["unfilled_mwh"] = (daily.requested_mwh - daily.filled_mwh).clip(lower=0)
     daily["actual_efc"] = daily.throughput_mwh / (2 * battery["capacity_mwh"])
     daily["closing_soc_pct"] = 100 * d.groupby("delivery_day").energy_end_mwh.last() / battery["capacity_mwh"]
@@ -507,7 +629,7 @@ def audit_arm(root, label):
     return daily.reset_index(), extra, d.set_index("interval_id")[["pv_ac_mw","imbalance_price_eur_mwh"]]
 
 
-def plot_comparison(root, daily):
+def plot_comparison(root, daily, baselines, seed_arms):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -518,18 +640,19 @@ def plot_comparison(root, daily):
         series = daily.pivot(index="delivery_day", columns="arm", values=metric)
         series.index = pd.to_datetime(series.index)
         if metric == "net_profit_eur":
-            series = series.sub(series.da_only, axis=0).cumsum()
-        seed_paths = series.loc[:, list(ARMS[2:])]
+            series = series.sub(series[baselines[0]], axis=0).cumsum()
+        seed_paths = series.loc[:, seed_arms]
         ax.fill_between(series.index, seed_paths.min(axis=1), seed_paths.max(axis=1),
                         color="#00818b", alpha=.19, label="XBID seed range")
-        ax.plot(series.index, seed_paths.median(axis=1), color="#007680", lw=1.9, label="DA + XBID median")
-        ax.plot(series.index, series.da_only, color="#444444", lw=1.25, ls=":", label="DA only")
+        ax.plot(series.index, seed_paths.median(axis=1), color="#007680", lw=1.9, label=f"{DISPLAY[baselines[0]]} + XBID median")
+        if "da_only" in baselines:
+            ax.plot(series.index, series.da_only, color="#444444", lw=1.25, ls=":", label="DA only")
         ax.plot(series.index, series.all_auctions, color="#aa4814", lw=1.5, label="DA + all IDAs")
         ax.spines[["top", "right"]].set_visible(False)
         ax.grid(axis="y", color="#dedede", lw=.7)
     axes[0].set_title("Daily absolute imbalance", loc="left")
     axes[0].set_ylabel("MWh")
-    axes[1].set_title("Cumulative operating profit relative to DA only", loc="left")
+    axes[1].set_title(f"Cumulative operating profit relative to {DISPLAY[baselines[0]]}", loc="left")
     axes[1].set_ylabel("EUR")
     axes[1].set_xlabel("Local delivery date")
     axes[1].xaxis.set_major_locator(AutoDateLocator(minticks=4, maxticks=8))
@@ -540,13 +663,54 @@ def plot_comparison(root, daily):
     plt.close(fig)
 
 
+def verify_reused_control(root, matched):
+    receipt_path = root / "reused_control.json"
+    if not receipt_path.is_file():
+        return None
+    receipt = json.loads(receipt_path.read_text())
+    check(receipt["arm"] == matched, "Reused trajectory must be the matched control")
+    source_name = receipt["source_run"]
+    check(source_name not in ("", ".", "..", root.name) and Path(source_name).name == source_name,
+          "Invalid reused control source run")
+    origin = root.parent / source_name
+    original = json.loads((origin / "manifest.json").read_text())
+    check(original["status"] == "complete" and matched in original["completed"] and
+          original["git_revision"] == receipt["source_git_revision"], "Reused control source manifest mismatch")
+    for directory in (root, origin):
+        manifest = json.loads((directory / "manifest.json").read_text())
+        preflight = json.loads((directory / "preflight.json").read_text())
+        config = json.loads((directory / "arm_configs" / f"{matched}.json").read_text())
+        check(preflight["input_fingerprint"] == manifest["identity"]["inputs"] == receipt["input_fingerprint"],
+              "Reused control input fingerprint mismatch")
+        check(file_sha256(directory / "prepared.pkl") == preflight["prepared_sha256"] == receipt["prepared_sha256"],
+              "Reused control prepared inputs mismatch")
+        check(_configuration_fingerprint(config) == receipt["config_fingerprint"], "Reused control resolved configuration mismatch")
+        run = directory / "runs" / matched
+        for filename in ("manifest.json", "replay_identity.json"):
+            identity = json.loads((run / "json" / filename).read_text())
+            check(all(identity[key] == receipt[key] for key in ("input_fingerprint", "config_fingerprint")),
+                  "Reused control replay identity mismatch")
+        files = {path.relative_to(run).as_posix():path for path in run.rglob("*") if path.is_file()}
+        check(files.keys() == receipt["files_sha256"].keys(), "Reused control receipt has an incomplete file inventory")
+        for name, path in files.items():
+            check(file_sha256(path) == receipt["files_sha256"][name], "Reused control file checksum mismatch for " + name)
+    return dict(receipt, verified_file_count=len(receipt["files_sha256"]))
+
+
 def report(root):
-    """Write July KPI tables after all five ledgers and common realized inputs pass."""
+    """Write July KPI tables after the matched ledgers and common inputs pass."""
     root = Path(root)
+    configured = {path.stem for path in (root / "arm_configs").glob("*.json")}
+    arms = ALL_AUCTION_ARMS if "all_auctions_xbid_43" in configured else ARMS
+    check(configured == set(arms), "Incomplete or unknown comparison arm set")
+    seed_arms = [arm for arm in arms if "_xbid_" in arm]
+    baselines = [arm for arm in arms if arm not in seed_arms]
+    matched = baselines[0]
+    reused = verify_reused_control(root, matched)
     audit = {}
     days = []
     reference = None
-    for arm in ARMS:
+    for arm in arms:
         frames, checks, realized = audit_arm(root, arm)
         if reference is None:
             reference = realized
@@ -555,11 +719,14 @@ def report(root):
             close(realized, reference, "Compared arms have different realized PV or imbalance prices")
         audit[arm] = checks
         days.append(frames)
-    da_forecasts = audit["da_only"]["chronos"]
-    for arm in ARMS[1:]:
+    da_forecasts = audit[matched]["chronos"]
+    for arm in arms[1:]:
         check(audit[arm]["chronos"]["database_sha256"] == da_forecasts["database_sha256"]
               and audit[arm]["chronos"]["da_requests_by_delivery_day"] == da_forecasts["da_requests_by_delivery_day"],
               "Compared arms used different Chronos archives or DA requests")
+    for arm in seed_arms:
+        check(audit[arm]["chronos"]["requests_sha256"] == da_forecasts["requests_sha256"],
+              "XBID and its matched control used different gate-target Chronos curves")
     daily = pd.concat(days, ignore_index=True)
     numeric = daily.columns.difference(["arm", "delivery_day", "closing_soc_pct"])
     monthly = daily.groupby("arm", sort=False)[numeric].sum()
@@ -570,11 +737,20 @@ def report(root):
     monthly["abs_imbalance_pct_pv"] = 100 * monthly.abs_imbalance_mwh / monthly.pv_mwh
     monthly["curtailment_pct_pv"] = 100 * monthly.curtailment_mwh / monthly.pv_mwh
     monthly["fill_volume_pct"] = 100 * monthly.filled_mwh / monthly.requested_mwh.where(monthly.requested_mwh > 0)
-    monthly["delta_net_vs_da_eur"] = monthly.net_profit_eur - monthly.at["da_only","net_profit_eur"]
-    monthly["delta_abs_imbalance_vs_da_mwh"] = monthly.abs_imbalance_mwh - monthly.at["da_only","abs_imbalance_mwh"]
+    if "da_only" in baselines:
+        monthly["delta_net_vs_da_eur"] = monthly.net_profit_eur - monthly.at["da_only","net_profit_eur"]
+        monthly["delta_abs_imbalance_vs_da_mwh"] = monthly.abs_imbalance_mwh - monthly.at["da_only","abs_imbalance_mwh"]
     monthly["delta_net_vs_all_eur"] = monthly.net_profit_eur - monthly.at["all_auctions","net_profit_eur"]
     monthly["delta_abs_imbalance_vs_all_mwh"] = monthly.abs_imbalance_mwh - monthly.at["all_auctions","abs_imbalance_mwh"]
-    seeds = monthly.loc[list(ARMS[2:])]
+    monthly["delta_net_vs_matched_eur"] = monthly.net_profit_eur - monthly.at[matched, "net_profit_eur"]
+    monthly["delta_abs_imbalance_vs_matched_mwh"] = monthly.abs_imbalance_mwh - monthly.at[matched, "abs_imbalance_mwh"]
+    seeds = monthly.loc[seed_arms]
+    paired = seeds.sub(monthly.loc[matched], axis="columns")
+    paired.to_csv(root / "paired_monthly_deltas.csv")
+    day_index = daily.set_index(["arm","delivery_day"])
+    paired_days = pd.concat({arm:day_index.loc[arm].sub(day_index.loc[matched]) for arm in seed_arms},
+                            names=["arm","delivery_day"])
+    paired_days.to_csv(root / "paired_daily_deltas.csv")
     summary = seeds.agg(["min","median","max"]).T
     # Compare delivery-period totals across seeds. The three seeds share a single realized month.
     monthly.to_csv(root / "monthly_metrics.csv")
@@ -582,26 +758,34 @@ def report(root):
     summary.to_csv(root / "seed_summary.csv", index_label="metric")
     detail = {"status":"passed","arms":audit,"delivery_days":int(daily.delivery_day.nunique()),
               "chronos_common_inputs":{"database_sha256":da_forecasts["database_sha256"],
-                  "identical_da_requests":len(da_forecasts["da_requests_by_delivery_day"]), "arms":list(ARMS)},
+                  "identical_da_requests":len(da_forecasts["da_requests_by_delivery_day"]), "arms":list(arms),
+                  "matched_control":matched, "identical_gate_target_requests":da_forecasts["unique_gate_target_requests"],
+                  "matched_request_set_sha256":da_forecasts["requests_sha256"]},
               "checks":["dispatch grid, common PV and settlement prices", "battery state, POI, wear and interval settlement",
                         "per-transaction marginal fee integration from gross volume by local submission month",
                         "auction plan throughput against remaining daily cycle budget at each solved boundary",
                         "signed trades, fee and position reconciliation by quarter and day", "exact historical offer membership, phase timing, direction, lot sizing and single use",
                         "pre-decision binding positions, recoverable curtailment, signed requests and fills"]}
+    if reused:
+        detail["reused_control"] = reused
     (root / "independent_audit.json").write_text(json.dumps(detail, indent=2, allow_nan=False) + "\n")
-    plot_comparison(root, daily)
+    plot_comparison(root, daily, baselines, seed_arms)
     lines = ["# Farm 910 · July 2026 NORD intraday corrections", "",
         "The three XBID runs share realized PV, settlement prices, auction forecasts and historical liquidity records. The seed changes which eligible historical offer leg supplies each simulated fill.",
         "",
-        "| Strategy | Operating profit (€) | Change vs DA (€) | Absolute imbalance (MWh) | Change vs DA (MWh) | Absolute imbalance (% PV) | Curtailment (MWh) | Curtailment (% PV) |",
+        "| Strategy | Operating profit (€) | Change vs matched control (€) | Absolute imbalance (MWh) | Change vs matched control (MWh) | Absolute imbalance (% PV) | Curtailment (MWh) | Curtailment (% PV) |",
         "|---|---:|---:|---:|---:|---:|---:|---:|"]
-    for label, display in zip(ARMS, LABELS):
+    if reused:
+        lines.insert(3, f"The matched control is the completed trajectory from `{reused['source_run']}` at revision `{reused['source_git_revision'][:12]}`. Both copies of its {reused['verified_file_count']} output files, the resolved control configuration and the prepared replay inputs matched their recorded SHA-256 fingerprints.")
+    for label in arms:
+        display = DISPLAY[label]
         r = monthly.loc[label]
-        lines.append(f"| {display} | {r.net_profit_eur:,.2f} | {r.delta_net_vs_da_eur:+,.2f} | {r.abs_imbalance_mwh:,.2f} | {r.delta_abs_imbalance_vs_da_mwh:+,.2f} | {r.abs_imbalance_pct_pv:.2f}% | {r.curtailment_mwh:,.2f} | {r.curtailment_pct_pv:.2f}% |")
+        lines.append(f"| {display} | {r.net_profit_eur:,.2f} | {r.delta_net_vs_matched_eur:+,.2f} | {r.abs_imbalance_mwh:,.2f} | {r.delta_abs_imbalance_vs_matched_mwh:+,.2f} | {r.abs_imbalance_pct_pv:.2f}% | {r.curtailment_mwh:,.2f} | {r.curtailment_pct_pv:.2f}% |")
     median_profit = seeds.net_profit_eur.median()
     median_imbalance = seeds.abs_imbalance_mwh.median()
-    lines.extend(["", "**DA only is the matched comparison for adding XBID.**"])
-    for label, display in zip(ARMS[:2], LABELS[:2]):
+    lines.extend(["", f"**{DISPLAY[matched]} is the matched comparison for adding XBID.**"])
+    for label in baselines:
+        display = DISPLAY[label]
         baseline = monthly.loc[label]
         profit_change = median_profit-baseline.net_profit_eur
         energy_change = median_imbalance-baseline.abs_imbalance_mwh
@@ -609,40 +793,61 @@ def report(root):
         energy_pct = f" ({100*energy_change/baseline.abs_imbalance_mwh:+.2f}%)" if baseline.abs_imbalance_mwh else ""
         signed_profit = ("+" if profit_change >= 0 else "−") + f"€{abs(profit_change):,.2f}"
         lines.append(f"Against {display}, the three-seed XBID median changed operating profit by {signed_profit}{profit_pct} and absolute imbalance by {energy_change:+,.2f} MWh{energy_pct}.")
-    lines.append("The all-auction comparison also changes access to IDA1, IDA2 and IDA3.")
+    if "da_only" in baselines:
+        lines.append("The all-auction comparison also changes access to IDA1, IDA2 and IDA3.")
     lines.extend(["", "Across the three XBID seeds, monthly operating profit had a median of "
         f"€{summary.at['net_profit_eur','median']:,.2f} (minimum €{summary.at['net_profit_eur','min']:,.2f}, maximum €{summary.at['net_profit_eur','max']:,.2f}). "
         f"Monthly absolute imbalance had a median of {summary.at['abs_imbalance_mwh','median']:,.2f} MWh (minimum {summary.at['abs_imbalance_mwh','min']:,.2f}, maximum {summary.at['abs_imbalance_mwh','max']:,.2f}).",
         "", "## Realized cash and physical dispatch", "",
         "| Strategy | Auction cash (€) | XBID cash (€) | Imbalance cash (€) | Fees (€) | Wear (€) | Surplus (MWh) | Shortfall (MWh) | Throughput (MWh) | Final battery (MWh) |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"])
-    for label, display in zip(ARMS, LABELS):
+    for label in arms:
+        display = DISPLAY[label]
         r = monthly.loc[label]
         lines.append(f"| {display} | {r.auction_cash_eur:,.2f} | {r.xbid_cash_eur:,.2f} | {r.imbalance_cash_eur:,.2f} | {r.fees_eur:,.2f} | {r.wear_eur:,.2f} | {r.surplus_mwh:,.2f} | {r.shortfall_mwh:,.2f} | {r.throughput_mwh:,.2f} | {audit[label]['final_soc_mwh']:.3f} |")
     lines.extend(["", "| Strategy | Actual EFC for month | Maximum daily EFC | Days above 2 EFC | Terminal SoC (%) |",
                   "|---|---:|---:|---:|---:|"])
-    for label, display in zip(ARMS, LABELS):
+    for label in arms:
+        display = DISPLAY[label]
         r = monthly.loc[label]
         lines.append(f"| {display} | {r.actual_efc:.3f} | {r.max_daily_efc:.3f} | {int(r.days_above_2_efc)} | {r.terminal_soc_pct:.2f} |")
     lines.extend(["", "One equivalent full cycle (EFC) equals AC charge plus discharge energy divided by twice the battery capacity. Daily values follow the Europe/Rome delivery calendar."])
     lines.extend(["", "## Simulated execution", "",
         "| Seed | Requested (MWh) | Sold (MWh) | Bought (MWh) | Unfilled (MWh) | Volume filled (%) | Full requests | Partial requests | Unfilled requests |",
         "|---:|---:|---:|---:|---:|---:|---:|---:|---:|"])
-    for label in ARMS[2:]:
+    for label in seed_arms:
         r = monthly.loc[label]
         lines.append(f"| {label.rsplit('_',1)[1]} | {r.requested_mwh:,.3f} | {r.xbid_sold_mwh:,.3f} | {r.xbid_bought_mwh:,.3f} | {r.unfilled_mwh:,.3f} | {r.fill_volume_pct:.2f} | {int(r.full_requests):,} | {int(r.partial_requests):,} | {int(r.unfilled_requests):,} |")
     lines.extend(["", "| Seed | Gross sale cash (€) | Gross purchase cash (€) | Net XBID cash (€) | XBID fees (€) |",
                   "|---:|---:|---:|---:|---:|"])
-    for label in ARMS[2:]:
+    for label in seed_arms:
         r = monthly.loc[label]
         lines.append(f"| {label.rsplit('_',1)[1]} | {r.xbid_sell_cash_eur:+,.2f} | {r.xbid_buy_cash_eur:+,.2f} | {r.xbid_cash_eur:+,.2f} | {r.xbid_fees_eur:,.2f} |")
+    if matched == "all_auctions":
+        lines.extend(["", "## Effect of adding XBID to all four auctions", "",
+            "Each entry below is a within-month difference from the all-auctions control.",
+            "", "| Seed | Gross auction volume (MWh) | Gross total traded (MWh) | Imbalance cash (€) | Curtailment (MWh) | Battery throughput (MWh) | Actual EFC |",
+            "|---:|---:|---:|---:|---:|---:|---:|"])
+        for label in seed_arms:
+            diff = paired.loc[label]
+            lines.append(f"| {label.rsplit('_',1)[1]} | {diff.auction_gross_mwh:+,.3f} | {diff.total_gross_traded_mwh:+,.3f} | {diff.imbalance_cash_eur:+,.2f} | {diff.curtailment_mwh:+,.2f} | {diff.throughput_mwh:+,.2f} | {diff.actual_efc:+.3f} |")
+        lines.extend(["", "## Provisional IDA3 commitments", "",
+            "Before IDA3 submission, the adviser adds the incremental IDA3 quantity from the eligible IDA2 snapshot to its planning position for afternoon products. A binding position includes only submitted auctions and executed XBID fills.",
+            "", "| Seed | Decisions with eligible forecast | Eligible product observations | Distinct products | Gross forecast across observations (MWh) | Maximum gross per decision (MWh) | Maximum per product (MWh) | Tradable observations with forecast |",
+            "|---:|---:|---:|---:|---:|---:|---:|---:|"])
+        for label in seed_arms:
+            x = audit[label]["ida3_planning"]
+            lines.append(f"| {label.rsplit('_',1)[1]} | {x['active_decisions']:,} | {x['eligible_decision_product_pairs']:,} | {x['distinct_eligible_delivery_products']:,} | {x['gross_mwh_across_decision_product_pairs']:,.2f} | {x['maximum_gross_mwh_per_decision']:,.2f} | {x['maximum_absolute_mwh_per_product']:,.3f} | {x['eligible_tradable_pairs']:,} |")
+        if all(audit[k]["ida3_planning"]["eligible_tradable_pairs"] == 0 for k in seed_arms):
+            lines.extend(["", "Every directly tradable product had zero provisional IDA3 volume at its order decision. The horizon table includes later products available to the battery planner."])
+        lines.extend(["", "Gross forecast volume counts each horizon observation, including successive forecasts for the same product. Quantities in later delivery products can affect near-term battery planning through SoC. The paired result measures the combined change in trading and dispatch. This study has no separate XBID arm with the provisional IDA3 forecast disabled."])
     lines.extend(["", "Requested volume sums whole-lot requests at successive decisions. An unfilled residual can produce another request at the next decision. The execution proxy samples prior accepted opposite-side offers from the current session and preceding hour. Each selected leg is retired, including its unused tail. The source documents historical awards and does not establish contemporaneous executable depth.",
         "", "## Scope and provenance", "",
         "All arms use continuous greedy battery execution against their own binding positions. Daily auction plans apply the two-EFC cap and 40% midnight SoC minimum. The XBID adviser and physical controller can use additional cycling. Actual throughput wear is charged in every arm.",
         "", "The deterministic PV replacement and the Chronos-2 feature selections were produced retrospectively. Chronos inputs use assumed gate availability and the stored market revisions. Closed-loop auction orders can differ as battery states diverge.",
-        "", f"The price audit matched every unpublished current and future auction curve used in the attempt logs to the Chronos-2 median request for that exact gate, delivery day and cutoff. All five arms used the same forecast archive and the same {len(da_forecasts['da_requests_by_delivery_day'])} DA price requests. Previously published auctions enter later gates at their observed clearing price.",
+        "", f"The price audit matched every unpublished current and future auction curve used in the attempt logs to the Chronos-2 median request for that exact gate, delivery day and cutoff. All {len(arms)} arms used the same forecast archive and the same {len(da_forecasts['da_requests_by_delivery_day'])} DA price requests. Previously published auctions enter later gates at their observed clearing price.",
         "", "The seed range measures sensitivity to simulated counterparty selection for this single realized month. The audit reconstructs marginal fees trade by trade in submission-month order. For each successful auction solve it checks future-plan throughput against the remaining daily budget, including already realized throughput and the locked forecast projection to the planning boundary. An infeasible reoptimization can retain a previously audited plan. The audit records such fallbacks separately.",
-        "", "[Daily comparison](daily_comparison.png) · [Monthly metrics](monthly_metrics.csv) · [Daily metrics](daily_metrics.csv) · [Seed ranges](seed_summary.csv) · [Independent audit](independent_audit.json)", ""])
+        "", "[Daily comparison](daily_comparison.png) · [Monthly metrics](monthly_metrics.csv) · [Daily metrics](daily_metrics.csv) · [Seed ranges](seed_summary.csv) · [Daily paired differences](paired_daily_deltas.csv) · [Monthly paired differences](paired_monthly_deltas.csv) · [Independent audit](independent_audit.json)", ""])
     (root / "summary.md").write_text("\n".join(lines))
     return detail
 

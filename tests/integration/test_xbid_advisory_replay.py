@@ -98,3 +98,51 @@ def test_zero_liquidity_replay_matches_greedy_and_resumes(tmp_path, continuous_c
     renewed = ContinuousReplay(with_xbid, prepared, "integrated", directory, resume=True)
     assert renewed.xbid.positions == one_lot.xbid.positions
     assert renewed.xbid.pool.checkpoint() == one_lot.xbid.pool.checkpoint()
+
+
+def test_later_ida3_optimizes_with_previously_executed_xbid_product(tmp_path, continuous_config, monkeypatch):
+    """An already matched adjustment enters a later auction's immutable opening position once."""
+    from types import SimpleNamespace
+    from bess_pv_trading.simulation.events import EventKind
+    from bess_pv_trading.simulation.xbid_control import XbidControl
+
+    config = continuous_config
+    config["execution"]["dispatch_policy"] = "track_committed_grid"
+    prepared = mpc_prepared(config, one_day=True)
+    replay = ContinuousReplay(config, prepared, "integrated", tmp_path / "all-auctions")
+    for event in replay.events:
+        if event.kind == EventKind.AUCTION_SUBMISSION and event.payload.event.auction == "IDA3":
+            break
+        replay._handle(event)
+    else:
+        pytest.fail("Fixture must have an available IDA3")
+    day = event.payload.delivery_day
+    start = replay.daily[day]["grid"].starts[event.payload.event.eligible_intervals[0]]
+    product = replay.daily[day]["grid"].interval_ids[event.payload.event.eligible_intervals[0]]
+    prior = replay._position(product)
+    quantity = .025 if prior + .025 <= replay.plant.poi_export_mw * .25 else -.025
+    # Inject an acknowledged earlier fill to isolate the accounting boundary. The July
+    # 2h lookahead and actual IDA3 calendar normally preclude overlap in this product.
+    config["xbid"] = {"horizon_minutes": 120}
+    config["realtime_mpc"] = {"current_pv_information": "forecast"}
+    replay.prepared["xbid_market"] = SimpleNamespace(fork=lambda: None)
+    replay.xbid = XbidControl(replay)
+    earlier = event.at - pd.Timedelta(minutes=15)
+    replay.xbid._book(earlier, start, product, dict(row_id="synthetic-earlier-fill", price_eur_per_mwh=33,
+                         signed_mwh=quantity, cashflow_eur=33 * quantity))
+    original = replay._planning_inputs
+    def check_opening_position(instance, cutoff):
+        inputs, diagnostics = original(instance, cutoff)
+        t = inputs.grid.interval_ids.index(product)
+        fixed = inputs.market.positions(inputs.grid)[t] + inputs.pending_position_mwh[t]
+        assert fixed == pytest.approx(prior + quantity)
+        assert len([trade for trade in inputs.market.accepted_trades if trade.auction == "XBID"]) == 1
+        return inputs, diagnostics
+
+    monkeypatch.setattr(replay, "_planning_inputs", check_opening_position)
+    replay._handle(event)
+    assert replay.solves[-1]["current_auction"] == "IDA3" and not replay.solves[-1]["fallback_applied"]
+    expected = prior + quantity + replay.submitted[day]["IDA3"][product]
+    assert replay._position(product) == pytest.approx(expected)
+    assert -replay.plant.poi_import_mw * .25 - 1e-6 <= expected <= replay.plant.poi_export_mw * .25 + 1e-6
+    assert replay._commands(product)[-1] * .25 == pytest.approx(expected)

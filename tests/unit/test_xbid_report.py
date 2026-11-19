@@ -2,6 +2,7 @@
 
 import copy
 import importlib.util
+import json
 from pathlib import Path
 
 import duckdb
@@ -21,7 +22,7 @@ def test_previous_course_of_fills_updates_binding_position_before_each_order():
     decisions = pd.DataFrame({"cutoff_utc":times, "has_plan":[True, True]})
     dispatch = pd.DataFrame({"interval_id":[*times, product], "start":[*times, product]})
     decisions = pd.concat([decisions, pd.DataFrame([{"cutoff_utc":product,"has_plan":False}])], ignore_index=True)
-    auction = pd.DataFrame([{"interval_id":product,"quantity_mwh":1.,
+    auction = pd.DataFrame([{"auction":"DA","interval_id":product,"quantity_mwh":1.,
                               "submission_time":"2026-07-14T09:45:00+00:00"}])
     request = pd.DataFrame({"cutoff_utc":times,"interval_id":[product]*2,"delivery_start_utc":[product]*2,
         "requested_mwh":[.2,.15],"desired_mwh":[.214,.164],"planned_grid_mwh":[1.214,1.214],
@@ -65,8 +66,8 @@ def test_fill_audit_accepts_exact_splits_but_rejects_reuse_mirrors_and_late_prin
             report.check_source_fills(pd.DataFrame(invalid),db)
 
 
-def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path):
-    import json
+@pytest.mark.parametrize("arms", [report.ARMS, report.ALL_AUCTION_ARMS])
+def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path, arms):
     import hashlib
     import numpy as np
 
@@ -115,7 +116,7 @@ def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path):
     (tmp_path/"json").mkdir()
     (tmp_path/"json/input_provenance.json").write_text(json.dumps({"energy_price_forecasts":
         {"kind":"chronos2_gate_database","forecast_is_oracle":False,"point":"median_0.5","sha256":sha}}))
-    for arm in report.ARMS:
+    for arm in arms:
         dst = tmp_path/"runs"/arm
         csv = dst/"csv"
         csv.mkdir(parents=True)
@@ -127,7 +128,7 @@ def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path):
             "plant":{"poi_export_mw":6.,"poi_import_mw":6.}, "state":{"initial_soc_percent":50},
             "continuous_optimization":{"start_date":"2026-07-01","end_date":"2026-07-01"},
             "execution":{}, "degradation":{"model":"throughput","cost_eur_per_mwh_throughput":1.},
-            "gme_oracle_experiment":{"price_database":str(db),"participating_auctions":list(prices) if arm=="all_auctions" else ["DA"],
+            "gme_oracle_experiment":{"price_database":str(db),"participating_auctions":list(prices) if arm.startswith("all_auctions") else ["DA"],
                                    "auction_datasets":{k:{"dataset":v} for k,v in prices.items()}},
             "settlement":{"database_path":str(db)}, "trading":{"grid_import_fee_eur_per_mwh":0},
             "energy_price_forecast":{"chronos_database":str(chronos)}}
@@ -162,7 +163,13 @@ def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path):
                 df[field]=0.
             pd.DataFrame(columns=["cutoff_utc","interval_id","delivery_start_utc","requested_mwh","filled_mwh"]).to_csv(csv/"xbid_requests.csv",index=False)
             pd.DataFrame(columns=["trade_id","cutoff_utc","signed_mwh","interval_id","price_eur_per_mwh","cashflow_eur","transaction_fee_eur"]).to_csv(csv/"xbid_fills.csv",index=False)
-            pd.DataFrame({"cutoff_utc":ids,"status":"no_open_products","has_plan":False}).to_csv(csv/"xbid_decisions.csv",index=False)
+            pd.DataFrame({"cutoff_utc":ids,"status":"no_open_products","has_plan":False,
+                "horizon_start_utc":None,"horizon_end_utc":None}).to_csv(csv/"xbid_decisions.csv",index=False)
+            if arm in report.ALL_AUCTION_ARMS:
+                pd.DataFrame({"interval_id":ids,"auction":"IDA2","planned_trade_IDA3_mwh":0.,
+                    "optimizer_cutoff_utc":issues["IDA2"]}).to_csv(csv/"expected_dispatch_plans.csv",index=False)
+                pd.DataFrame(columns=["cutoff_utc","interval_id","delivery_start_utc","provisional_ida3_mwh",
+                    "provisional_ida3_source_cutoff_utc","provisional_ida3_source_auction"]).to_csv(csv/"xbid_provisional_ida3.csv",index=False)
         (tmp_path/"arm_configs"/(arm+".json")).write_text(json.dumps(config))
         df.to_csv(csv/"realized_dispatch.csv",index=False)
         pd.DataFrame([{"delivery_day":"2026-07-01","net_profit_eur":2400.,"auction_revenue_eur":2400.,
@@ -177,22 +184,26 @@ def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path):
     assert np.allclose(summary.net_profit_eur, 2400.)
     assert np.allclose(summary.terminal_soc_pct, 50.)
     assert np.allclose(summary[["actual_efc","unfilled_mwh","xbid_buy_cash_eur","xbid_sell_cash_eur"]], 0.)
-    assert set(summary.arm) == set(report.ARMS)
+    assert set(summary.arm) == set(arms)
     assert (tmp_path/"summary.md").is_file()
-    assert "DA only is the matched comparison" in (tmp_path/"summary.md").read_text()
+    assert report.DISPLAY[arms[0]]+" is the matched comparison" in (tmp_path/"summary.md").read_text()
+    if arms == report.ALL_AUCTION_ARMS:
+        assert result["chronos_common_inputs"]["identical_gate_target_requests"] == 10
+        assert result["arms"][arms[1]]["ida3_planning"]["eligible_tradable_pairs"] == 0
+        assert "Provisional IDA3 commitments" in (tmp_path/"summary.md").read_text()
     assert (tmp_path/"daily_comparison.png").stat().st_size > 0
-    bad_daily = tmp_path/"runs"/"da_only"/"csv"/"realized_dispatch.csv"
+    bad_daily = tmp_path/"runs"/arms[0]/"csv"/"realized_dispatch.csv"
     bad = pd.read_csv(bad_daily)
     bad.loc[2,"imbalance_price_eur_mwh"]=43.
     bad.to_csv(bad_daily,index=False)
     with pytest.raises(ValueError,match="pinned Terna"):
-        report.audit_arm(tmp_path,"da_only")
-    bad_attempts = tmp_path/"runs/da_xbid_44/json/optimization_attempts.json"
+        report.audit_arm(tmp_path,arms[0])
+    bad_attempts = tmp_path/"runs"/arms[-2]/"json/optimization_attempts.json"
     active = json.loads(bad_attempts.read_text())
     active[0]["auction_price_forecasts"]["DA"]["request_sha256"]="wrong-forecast"
     bad_attempts.write_text(json.dumps(active))
     with pytest.raises(ValueError,match="gate-specific Chronos"):
-        report.audit_arm(tmp_path,"da_xbid_44")
+        report.audit_arm(tmp_path,arms[-2])
 
 
 def test_fee_audit_recomputes_marginal_crossings_and_submission_month_volume():
@@ -211,6 +222,34 @@ def test_fee_audit_recomputes_marginal_crossings_and_submission_month_volume():
         report.check_fee_schedule(trades,settings)
 
 
+def test_reused_control_receipt_detects_stale_source_file(tmp_path):
+    arm = "all_auctions"
+    origin, target = tmp_path/"original", tmp_path/"matched"
+    config = {"farm_id":910}
+    receipt = {"arm":arm,"source_run":origin.name,"source_git_revision":"44b5852",
+               "input_fingerprint":"inputs","config_fingerprint":report._configuration_fingerprint(config)}
+    for root in (origin, target):
+        folder = root/"runs"/arm/"json"
+        folder.mkdir(parents=True)
+        (root/"arm_configs").mkdir()
+        (root/"arm_configs"/f"{arm}.json").write_text(json.dumps(config))
+        (root/"prepared.pkl").write_bytes(b"shared preparation")
+        receipt["prepared_sha256"] = report.file_sha256(root/"prepared.pkl")
+        preflight = {k:receipt[k] for k in ("input_fingerprint","prepared_sha256")}
+        (root/"preflight.json").write_text(json.dumps(preflight))
+        (root/"manifest.json").write_text(json.dumps({"git_revision":receipt["source_git_revision"],
+            "status":"complete","completed":[arm],"identity":{"inputs":"inputs"}}))
+        for filename in ("replay_identity.json","manifest.json"):
+            (folder/filename).write_text(json.dumps({k:receipt[k] for k in ("input_fingerprint","config_fingerprint")}))
+        (folder/"checked.txt").write_text("original")
+    receipt["files_sha256"] = {"json/"+p.name:report.file_sha256(p) for p in folder.iterdir()}
+    (target/"reused_control.json").write_text(json.dumps(receipt))
+    assert report.verify_reused_control(target,arm)["verified_file_count"] == 3
+    (origin/"runs"/arm/"json/checked.txt").write_text("modified")
+    with pytest.raises(ValueError, match="Reused control file checksum mismatch"):
+        report.verify_reused_control(target,arm)
+
+
 def test_auction_cycle_budget_uses_only_observed_and_projected_prefix():
     times = pd.date_range("2026-07-01", periods=96, freq="15min", tz="Europe/Rome").tz_convert("UTC")
     dispatch = pd.DataFrame({"start":times,"throughput_mwh":[.4]*40+[.5]*56})
@@ -227,3 +266,62 @@ def test_auction_cycle_budget_uses_only_observed_and_projected_prefix():
     plans.loc[0,"charge_mw"] += 0.01
     with pytest.raises(ValueError,match="Auction cycle budget exceeded"):
         report.check_auction_plans(plans,solves,dispatch,battery,1e-6)
+
+
+def test_pending_ida3_is_scoped_to_source_book_before_submission_in_whole_horizon():
+    import numpy as np
+    q = "2026-07-14T10:00:00Z"
+    cancelled_q = "2026-07-13T10:00:00Z"
+    second = "2026-07-13T19:45:00Z"
+    third = "2026-07-14T07:45:00Z"
+    cuts = ["2026-07-13T19:30:00Z",second,"2026-07-14T07:30:00Z",third]
+    d = pd.DataFrame({"cutoff_utc":cuts,"horizon_start_utc":pd.to_datetime(cuts)+pd.Timedelta(minutes=15),
+        "horizon_end_utc":"2026-07-14T10:15:00Z","provisional_ida3_products":[0,1,1,0],
+        "provisional_ida3_source_cutoffs_utc":[None,pd.Timestamp(second).isoformat(),pd.Timestamp(second).isoformat(), None],
+        "provisional_ida3_signed_mwh":[0,-.25,-.25,0],"provisional_ida3_gross_mwh":[0,.25,.25,0],
+        "tradable_provisional_ida3_products":0,"tradable_provisional_ida3_signed_mwh":0.,
+        "tradable_provisional_ida3_gross_mwh":0.})
+    trades = pd.DataFrame([{"interval_id":q,"auction":"IDA2","submission_time":second},
+        {"interval_id":q,"auction":"IDA3","submission_time":third},
+        {"interval_id":cancelled_q,"auction":"IDA2","submission_time":"2026-07-12T19:45:00Z"}])
+    snapshots = pd.DataFrame({"interval_id":[q,cancelled_q],"auction":"IDA2",
+        "optimizer_cutoff_utc":[second,"2026-07-12T19:45:00Z"],"planned_trade_IDA3_mwh":[-.25,np.nan]})
+    marks = pd.DataFrame({"cutoff_utc":cuts[1:3],"interval_id":q,"delivery_start_utc":q,
+        "provisional_ida3_mwh":-.25,"provisional_ida3_source_auction":"IDA2",
+        "provisional_ida3_source_cutoff_utc":second})
+    requests = pd.DataFrame(columns=report.KEY)
+    _, info = report.check_ida3_evidence(snapshots,trades,d,requests,marks)
+    assert info["active_decisions"] == 2
+    assert info["distinct_eligible_delivery_products"] == 1
+    assert info["gross_mwh_across_decision_product_pairs"] == .5
+    assert info["eligible_tradable_pairs"] == 0
+    bad = pd.concat([marks,marks.iloc[[0]].assign(cutoff_utc=third)],ignore_index=True)
+    with pytest.raises(ValueError, match="Incorrect set of provisional"):
+        report.check_ida3_evidence(snapshots,trades,d,requests,bad)
+    # A longer execution horizon includes the 12:00 local product at 09:30, before the session suspension.
+    long_window = d.assign(has_plan=False)
+    long_window.loc[2, ["tradable_provisional_ida3_products", "tradable_provisional_ida3_signed_mwh",
+                        "tradable_provisional_ida3_gross_mwh"]] = [1,-.25,.25]
+    _, info = report.check_ida3_evidence(snapshots,trades,long_window,requests,marks, horizon_minutes=180)
+    assert info["eligible_tradable_pairs"] == 1
+
+
+def test_binding_uses_submitted_auction_at_cutoff_and_planning_adds_only_eligible_snapshot():
+    q = "2026-07-15T12:00:00Z"
+    t = "2026-07-15T11:00:00Z"
+    ids = [t,q]
+    dispatch = pd.DataFrame({"interval_id":ids,"start":ids})
+    decisions = pd.DataFrame({"cutoff_utc":ids,"has_plan":[True,False]})
+    auction = pd.DataFrame({"auction":["DA","IDA1","IDA2","IDA3"],"quantity_mwh":[.4,-.1,.15,-.9],
+        "interval_id":q,"submission_time":["2026-07-14T09:45:00Z","2026-07-14T12:45:00Z",t,"2026-07-15T11:15:00Z"]})
+    request = pd.DataFrame([{"cutoff_utc":t,"interval_id":q,"delivery_start_utc":q,"binding_position_mwh":.45,
+        "provisional_ida3_mwh":-.2,"provisional_ida3_source_auction":"IDA2","provisional_ida3_source_cutoff_utc":t,
+        "planning_position_mwh":.25,"planned_grid_mwh":.3,"poi_headroom_mwh":.2,"planned_curtailment_mwh":.1,
+        "recoverable_curtailment_mwh":.1,"residual_mwh":.05,"desired_mwh":.15,"binding_limited_desired_mwh":.05,
+        "requested_mwh":.05,"filled_mwh":0.,"available_mwh":0.}])
+    overlay = request.assign(cutoff_utc=report.utc(request.cutoff_utc)).set_index(report.KEY)
+    config = {"xbid":{"horizon_minutes":120},"plant":{"poi_export_mw":2,"poi_import_mw":2}}
+    report.check_requests(request,pd.DataFrame(),decisions,dispatch,auction,config,overlay)
+    request.loc[0,"binding_position_mwh"]= -.45
+    with pytest.raises(ValueError,match="Pre-decision"):
+        report.check_requests(request,pd.DataFrame(),decisions,dispatch,auction,config,overlay)
