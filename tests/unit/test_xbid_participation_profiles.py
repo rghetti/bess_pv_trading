@@ -58,6 +58,15 @@ def test_july_all_day_comparison_changes_only_advisory_horizon_and_inventory_tim
     assert all_day == reference
 
 
+def test_july_equal_weight_comparison_changes_only_first_interval_priority():
+    configs = Path(__file__).resolve().parents[2] / "configs/research"
+    weighted = load_config(configs / "xbid_farm910_july_all_day.yaml")
+    equal = load_config(configs / "xbid_farm910_july_all_day_equal_weight.yaml")
+    weighted["continuous_optimization"]["run_id"] = "july_2026_all_day_6000efc_equal_weight"
+    weighted["realtime_mpc"].update(first_interval_priority="none", first_interval_weight=1.0)
+    assert equal == weighted
+
+
 def test_matched_one_bounded_queue_shared_inputs_and_verified_control(tmp_path, monkeypatch):
     from concurrent.futures import Future
     import json
@@ -66,7 +75,7 @@ def test_matched_one_bounded_queue_shared_inputs_and_verified_control(tmp_path, 
 
     root = tmp_path / "july"
     secondary = root.with_name("july_four_auctions_xbid")
-    config = {"solver": {"threads": 2}, "xbid": {"seeds": [43, 44, 45]}, "gme_oracle_experiment": {}}
+    config = {"solver": {"threads": 2}, "xbid": {"seeds": [45, 43, 44]}, "gme_oracle_experiment": {}}
     root.mkdir()
     (root / "prepared.pkl").write_bytes(b"pinned fixture")
     prepared = {"days": ["2026-07-01"], "input_fingerprint": "observed",
@@ -110,6 +119,7 @@ def test_matched_one_bounded_queue_shared_inputs_and_verified_control(tmp_path, 
     monkeypatch.setattr(reporting, "report", audit)
     runner.study(root, config, True, False, 4, "matched")
     assert len(launched) == len(set(launched)) == 8
+    assert launched[:4] == ["da_only", "all_auctions", "da_xbid_45", "all_auctions_xbid_45"]
     assert launched.count("all_auctions") == 1
     assert audited == [root, secondary]
     runner.study(root, config, True, True, 4, "matched")

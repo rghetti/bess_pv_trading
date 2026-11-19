@@ -234,7 +234,12 @@ def study(root, config, run, resume, workers, comparison="da"):
     try:
         pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
                                    initializer=load_worker, initargs=(root / "prepared.pkl",))
-        work = sorted(jobs, key=lambda name: (not jobs[name][1]["xbid"]["enabled"], name))
+        if comparison == "matched":
+            work = ["da_only", "all_auctions"]
+            for seed in config["xbid"]["seeds"]:
+                work.extend((f"da_xbid_{seed}", f"all_auctions_xbid_{seed}"))
+        else:
+            work = sorted(jobs, key=lambda name: (not jobs[name][1]["xbid"]["enabled"], name))
         futures = {pool.submit(run_arm, jobs[name][0], name, jobs[name][1], resume):jobs[name][0] for name in work}
         for future in as_completed(futures):
             folder = futures[future]
