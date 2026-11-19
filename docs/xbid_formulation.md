@@ -8,6 +8,23 @@ The July 2026 NORD **all-auctions comparison** pairs a DA + IDA1 + IDA2 + IDA3 b
 
 The comparison reuses the previously audited four-auction control. All 21 files in its copied run directory were verified against the original. [July comparison and per-seed results](results/xbid_farm910_july_2026_four_auctions/summary.md) · [Control provenance](results/xbid_farm910_july_2026_four_auctions/reused_control.json)
 
+## July results across auction strategies
+
+All eight trajectories use the same 1,597.75 MWh of realized PV. Four auctions means DA, IDA1, IDA2 and IDA3. [DA monthly ledger](results/xbid_farm910_july_2026/monthly_metrics.csv) · [Four-auction monthly ledger](results/xbid_farm910_july_2026_four_auctions/monthly_metrics.csv)
+
+| Strategy | Operating profit | Absolute imbalance (MWh) | Imbalance as % of PV | Curtailment (MWh) |
+|---|---:|---:|---:|---:|
+| DA only | €218,891.74 | 136.95 | 8.57% | 25.66 |
+| DA + XBID, seed 43 | €221,537.14 | 66.47 | 4.16% | 7.04 |
+| DA + XBID, seed 44 | €221,533.67 | 66.47 | 4.16% | 7.04 |
+| DA + XBID, seed 45 | €221,540.15 | 66.47 | 4.16% | 7.04 |
+| Four auctions | €224,175.90 | 108.75 | 6.81% | 31.35 |
+| Four auctions + XBID, seed 43 | €224,966.28 | 61.88 | 3.87% | 11.51 |
+| Four auctions + XBID, seed 44 | €224,984.27 | 61.92 | 3.88% | 11.51 |
+| Four auctions + XBID, seed 45 | €224,951.22 | 61.92 | 3.88% | 11.51 |
+
+Across the three seeds, adding XBID to DA increased median profit by €2,645.40 and reduced median absolute imbalance by 51.46%. Adding XBID to all four auctions increased median profit by €790.38 and reduced median absolute imbalance by 43.06%. Ending battery inventory was 0.35 MWh in each DA strategy and 2.00 MWh in each four-auction strategy.
+
 ## What happens at a decision
 
 Let $\tau$ be the start of the current quarter and $j$ a future 15-minute delivery product. Measure commercial quantities in MWh. A sale is positive, a purchase negative, and positive grid flow is export. The binding position $B_j(\tau)$ sums quantities already submitted under the study's guaranteed-fill auction convention and all earlier executed XBID corrections for that exact product. An unsubmitted IDA3 plan can enter the advisory target as a forecast $F_j$; it contributes zero to $B_j$. A forecast sale in another quarter cannot settle the imbalance in $j$. The battery connects the quarters physically by carrying energy forward.
