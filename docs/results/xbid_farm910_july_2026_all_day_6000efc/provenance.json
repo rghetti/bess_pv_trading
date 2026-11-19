@@ -1,0 +1,595 @@
+{
+  "execution_history": {
+    "final_workers": 8,
+    "solver_threads_per_worker": 2,
+    "description": "The final run manifest records 8 workers with 2 solver threads per worker.",
+    "advisory_outcomes": {
+      "da_xbid_43": {
+        "optimal": 2973,
+        "other_plans": 0,
+        "no_open_products": 3,
+        "failure_reasons": {},
+        "closed_cutoffs_utc": [
+          "2026-07-31T21:15:00+00:00",
+          "2026-07-31T21:30:00+00:00",
+          "2026-07-31T21:45:00+00:00"
+        ],
+        "rejected_cutoffs_utc": [],
+        "max_grid_residual_mw": null,
+        "ends_at_next_midnight": 2793,
+        "ends_after_next_midnight": 180
+      },
+      "da_xbid_44": {
+        "optimal": 2973,
+        "other_plans": 0,
+        "no_open_products": 3,
+        "failure_reasons": {},
+        "closed_cutoffs_utc": [
+          "2026-07-31T21:15:00+00:00",
+          "2026-07-31T21:30:00+00:00",
+          "2026-07-31T21:45:00+00:00"
+        ],
+        "rejected_cutoffs_utc": [],
+        "max_grid_residual_mw": null,
+        "ends_at_next_midnight": 2793,
+        "ends_after_next_midnight": 180
+      },
+      "da_xbid_45": {
+        "optimal": 2973,
+        "other_plans": 0,
+        "no_open_products": 3,
+        "failure_reasons": {},
+        "closed_cutoffs_utc": [
+          "2026-07-31T21:15:00+00:00",
+          "2026-07-31T21:30:00+00:00",
+          "2026-07-31T21:45:00+00:00"
+        ],
+        "rejected_cutoffs_utc": [],
+        "max_grid_residual_mw": null,
+        "ends_at_next_midnight": 2793,
+        "ends_after_next_midnight": 180
+      },
+      "all_auctions_xbid_43": {
+        "optimal": 2973,
+        "other_plans": 0,
+        "no_open_products": 3,
+        "failure_reasons": {},
+        "closed_cutoffs_utc": [
+          "2026-07-31T21:15:00+00:00",
+          "2026-07-31T21:30:00+00:00",
+          "2026-07-31T21:45:00+00:00"
+        ],
+        "rejected_cutoffs_utc": [],
+        "max_grid_residual_mw": null,
+        "ends_at_next_midnight": 2793,
+        "ends_after_next_midnight": 180
+      },
+      "all_auctions_xbid_44": {
+        "optimal": 2973,
+        "other_plans": 0,
+        "no_open_products": 3,
+        "failure_reasons": {},
+        "closed_cutoffs_utc": [
+          "2026-07-31T21:15:00+00:00",
+          "2026-07-31T21:30:00+00:00",
+          "2026-07-31T21:45:00+00:00"
+        ],
+        "rejected_cutoffs_utc": [],
+        "max_grid_residual_mw": null,
+        "ends_at_next_midnight": 2793,
+        "ends_after_next_midnight": 180
+      },
+      "all_auctions_xbid_45": {
+        "optimal": 2973,
+        "other_plans": 0,
+        "no_open_products": 3,
+        "failure_reasons": {},
+        "closed_cutoffs_utc": [
+          "2026-07-31T21:15:00+00:00",
+          "2026-07-31T21:30:00+00:00",
+          "2026-07-31T21:45:00+00:00"
+        ],
+        "rejected_cutoffs_utc": [],
+        "max_grid_residual_mw": null,
+        "ends_at_next_midnight": 2793,
+        "ends_after_next_midnight": 180
+      }
+    },
+    "same_product_fills": {
+      "da_xbid_43": {
+        "products_filled": 896,
+        "products_filled_at_multiple_cutoffs": 141,
+        "products_with_both_fill_signs": 1,
+        "example": {
+          "delivery_utc": "2026-07-02T06:45:00+00:00",
+          "auction_mwh": 0.3079155385494232,
+          "xbid_mwh": 0.3,
+          "final_mwh": 0.6079155385494233,
+          "corrections": [
+            {
+              "cutoff_local": "06:45",
+              "mwh": 0.175
+            },
+            {
+              "cutoff_local": "08:00",
+              "mwh": 0.125
+            }
+          ]
+        }
+      },
+      "da_xbid_44": {
+        "products_filled": 896,
+        "products_filled_at_multiple_cutoffs": 141,
+        "products_with_both_fill_signs": 1
+      },
+      "da_xbid_45": {
+        "products_filled": 896,
+        "products_filled_at_multiple_cutoffs": 141,
+        "products_with_both_fill_signs": 1
+      },
+      "all_auctions_xbid_43": {
+        "products_filled": 510,
+        "products_filled_at_multiple_cutoffs": 106,
+        "products_with_both_fill_signs": 0
+      },
+      "all_auctions_xbid_44": {
+        "products_filled": 510,
+        "products_filled_at_multiple_cutoffs": 106,
+        "products_with_both_fill_signs": 0
+      },
+      "all_auctions_xbid_45": {
+        "products_filled": 510,
+        "products_filled_at_multiple_cutoffs": 104,
+        "products_with_both_fill_signs": 0
+      }
+    }
+  },
+  "same_wear_horizon_comparison": {
+    "reference_report": "xbid_farm910_july_2026_two_hour_6000efc",
+    "reference_input_sha256": {
+      "monthly_metrics.csv": "81466aa508af3ba6bcd3d9ca51f3e4e34556629b0df7a4e2b5e9ea9d14457db4",
+      "daily_metrics.csv": "7a9aa054b911748482e92808efa692db1461ae1de683bf3ba17628d196798255",
+      "da_audit.json": "cb597564c4d0286c0712c751a0d616b9c6c2f77bfbacfe88e6e95a5e9c0859bb",
+      "four_auction_audit.json": "0fbaba4d121d07d76040c36b4d8c2ca1b05e672a63fce8905e116f25581e8775",
+      "provenance.json": "d056cbb24f40fd223f4c081ccac789d43dceeb886e6926a1f949dbaa3a171ce5"
+    },
+    "matched_resolved_arm_configs": [
+      "da_only",
+      "da_xbid_43",
+      "da_xbid_44",
+      "da_xbid_45",
+      "all_auctions",
+      "all_auctions_xbid_43",
+      "all_auctions_xbid_44",
+      "all_auctions_xbid_45"
+    ],
+    "forecast_comparison": {
+      "cutoffs": 2979,
+      "identical_shared_delivery_rows": 39032,
+      "only_all_day_rows": 115216,
+      "only_two_hour_rows": 0,
+      "all_day_input_fingerprint": "dcd2cec70efee0fc9ba398bbc1b0534ebef28256332adafb7f9b81e8e1991624",
+      "two_hour_input_fingerprint": "7f8ec1ae0367fa669e80a0ac2f5f4dfa646e9ef23d6cb673e8e5c6ea77c1068f"
+    },
+    "maximum_absolute_control_interval_differences": {
+      "da_only": {
+        "pv_ac_mw": 0.0,
+        "curtailment_mw": 0.0,
+        "energy_end_mwh": 0.0,
+        "degradation_eur": 0.0,
+        "imbalance_mwh": 0.0,
+        "net_profit_eur": 0.0
+      },
+      "all_auctions": {
+        "pv_ac_mw": 0.0,
+        "curtailment_mw": 0.0,
+        "energy_end_mwh": 0.0,
+        "degradation_eur": 0.0,
+        "imbalance_mwh": 0.0,
+        "net_profit_eur": 0.0
+      }
+    },
+    "direction": "all_day_minus_two_hour"
+  },
+  "da_only": {
+    "source_run": "july_2026_all_day_6000efc",
+    "raw_audit": "outputs/xbid_participation/farm_910/july_2026_all_day_6000efc/independent_audit.json",
+    "manifest": {
+      "status": "complete",
+      "identity": {
+        "configuration": "287f7cce5c631c6014597b79a14a8f73d92bcd8bcb5517a6ff08ad5339598efd",
+        "inputs": "dcd2cec70efee0fc9ba398bbc1b0534ebef28256332adafb7f9b81e8e1991624",
+        "market": "13047880047b0c8c3e384e0d64fc39670af0997cdc5922c963c5a86c4858f0f6",
+        "source": "94fe6e462ed406616b05d7963ea3bf4ef64dabfbbce7e334373f3180f5df174a"
+      },
+      "cases": [
+        "da_only",
+        "all_auctions",
+        "da_xbid_43",
+        "da_xbid_44",
+        "da_xbid_45"
+      ],
+      "completed": [
+        "da_only",
+        "all_auctions",
+        "da_xbid_45",
+        "da_xbid_44",
+        "da_xbid_43"
+      ],
+      "comparison": "da",
+      "git_revision": "c89741c368ac0779ea8cf5c912a162b5eb80dc73",
+      "workers": 8,
+      "solver_threads": 2
+    },
+    "preflight": {
+      "farm": 910,
+      "input_fingerprint": "dcd2cec70efee0fc9ba398bbc1b0534ebef28256332adafb7f9b81e8e1991624",
+      "days": [
+        "2026-07-01",
+        "2026-07-02",
+        "2026-07-03",
+        "2026-07-04",
+        "2026-07-05",
+        "2026-07-06",
+        "2026-07-07",
+        "2026-07-08",
+        "2026-07-09",
+        "2026-07-10",
+        "2026-07-11",
+        "2026-07-12",
+        "2026-07-13",
+        "2026-07-14",
+        "2026-07-15",
+        "2026-07-16",
+        "2026-07-17",
+        "2026-07-18",
+        "2026-07-19",
+        "2026-07-20",
+        "2026-07-21",
+        "2026-07-22",
+        "2026-07-23",
+        "2026-07-24",
+        "2026-07-25",
+        "2026-07-26",
+        "2026-07-27",
+        "2026-07-28",
+        "2026-07-29",
+        "2026-07-30",
+        "2026-07-31"
+      ],
+      "cache_bytes": 108535145,
+      "config_fingerprint": "287f7cce5c631c6014597b79a14a8f73d92bcd8bcb5517a6ff08ad5339598efd",
+      "pv_source_counts": {
+        "metered_ac": 1995,
+        "monthly_night_zero": 930,
+        "pvlib_historical_ghi": 27,
+        "pvlib_retained_exclusion": 24
+      },
+      "model": "four_cycle_tcn_core_029",
+      "cancellations": [
+        {
+          "day": "2026-07-13",
+          "auction": "IDA3",
+          "dataset": "ida3_prices",
+          "reason": "documented_cancelled_auction"
+        },
+        {
+          "day": "2026-07-16",
+          "auction": "IDA1",
+          "dataset": "ida1_prices",
+          "reason": "documented_cancelled_auction"
+        }
+      ],
+      "forecast_cutoffs": 2979,
+      "xbid_fingerprint": "13047880047b0c8c3e384e0d64fc39670af0997cdc5922c963c5a86c4858f0f6",
+      "xbid_market": {
+        "version": "nord-pt15-accepted-legs-hour-v1",
+        "seed": 43,
+        "first_delivery_day": "2026-07-01",
+        "last_delivery_day": "2026-07-31",
+        "source_table": "xbid_accepted_offers",
+        "source_days": 31,
+        "raw_legs": 1232676,
+        "distinct_legs": 1232676,
+        "distinct_economic_rows": 1176307,
+        "occurrences": "full multiplicity from one canonical source per economic row",
+        "records_sha256": "9747f9a573f3c33c7d805e3e1e6233bd8c4feaa5bd91fe0763d1c1101f6b2ca4",
+        "fingerprint": "13047880047b0c8c3e384e0d64fc39670af0997cdc5922c963c5a86c4858f0f6",
+        "source_files": [
+          "20260701XBID_OffertePubbliche.zip",
+          "20260702XBID_OffertePubbliche.zip",
+          "20260703XBID_OffertePubbliche.zip",
+          "20260704XBID_OffertePubbliche.zip",
+          "20260705XBID_OffertePubbliche.zip",
+          "20260706XBID_OffertePubbliche.zip",
+          "20260707XBID_OffertePubbliche.zip",
+          "20260708XBID_OffertePubbliche.zip",
+          "20260709XBID_OffertePubbliche.zip",
+          "20260710XBID_OffertePubbliche.zip",
+          "20260711XBID_OffertePubbliche.zip",
+          "20260712XBID_OffertePubbliche.zip",
+          "20260713XBID_OffertePubbliche.zip",
+          "20260714XBID_OffertePubbliche.zip",
+          "20260715XBID_OffertePubbliche.zip",
+          "20260716XBID_OffertePubbliche.zip",
+          "20260717XBID_OffertePubbliche.zip",
+          "20260718XBID_OffertePubbliche.zip",
+          "20260719XBID_OffertePubbliche.zip",
+          "20260720XBID_OffertePubbliche.zip",
+          "20260721XBID_OffertePubbliche.zip",
+          "20260722XBID_OffertePubbliche.zip",
+          "20260723XBID_OffertePubbliche.zip",
+          "20260724XBID_OffertePubbliche.zip",
+          "20260725XBID_OffertePubbliche.zip",
+          "20260726XBID_OffertePubbliche.zip",
+          "20260727XBID_OffertePubbliche.zip",
+          "20260728XBID_OffertePubbliche.zip",
+          "20260729XBID_OffertePubbliche.zip",
+          "20260730XBID_OffertePubbliche.zip",
+          "20260731XBID_OffertePubbliche.zip"
+        ],
+        "lot_mwh": 0.025,
+        "lookback_minutes": 60,
+        "volume_unit": "MW",
+        "phase_eligibility": "GME scheduled hours",
+        "execution": "uniform permutation of prior opposite-side award legs, full selected leg retired",
+        "mirror_handling": "first fill locks product/time/price group to its historical side"
+      },
+      "prepared_sha256": "b76cece04e5d7997bc234927cf2a0e4effa2640290131df6ad1d96329c39680b"
+    },
+    "battery": {
+      "capacity_mwh": 5.0,
+      "max_power_mw": 2.5,
+      "soc_min_percent": 7.0,
+      "soc_max_percent": 93.0,
+      "efficiency_convention": "combined",
+      "combined_charge_efficiency": 0.9486832980505138,
+      "combined_discharge_efficiency": 0.9486832980505138,
+      "self_discharge_per_hour": 0.0,
+      "assumption_status": "illustrative_not_confirmed_battery_specification",
+      "daily_cycle_limit_efc": 2.0,
+      "daily_cycle_timezone": "Europe/Rome",
+      "daily_cycle_limit_scope": "auction_only"
+    },
+    "degradation": {
+      "model": "throughput",
+      "cost_eur_per_mwh_throughput": null,
+      "replacement_cost_eur": null,
+      "stress_coefficient": 0.000524,
+      "stress_exponent": 2.03,
+      "segment_count": 8,
+      "assumptions": "Amortize the 2025 BNEF stationary-storage pack replacement price over 6000 full nominal internal-energy cycles. The 280 Ah LFP cell reference specifies at least 6000 cycles at 100% depth of discharge to 80% residual capacity. The study holds capacity fixed and prices AC charge plus discharge using the configured efficiencies.\n",
+      "replacement_economics": {
+        "pack_price_usd_per_kwh": 70.0,
+        "cost_year": 2025,
+        "price_scope": "global_stationary_storage_pack_average_not_installed_BESS",
+        "price_source": "https://about.bnef.com/insights/clean-transport/lithium-ion-battery-pack-prices-fall-to-108-per-kilowatt-hour-despite-rising-metal-prices-bloombergnef/",
+        "price_publication_date": "2025-12-09",
+        "usd_per_eur": 1.1637,
+        "fx_date": "2025-12-09",
+        "fx_source": "https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=OJ%3AC_202506387",
+        "additional_replacement_eur_per_kwh": 0.0,
+        "salvage_fraction": 0.0,
+        "retrieved_on": "2026-10-19"
+      },
+      "throughput_lifetime": {
+        "cycle_life": 6000,
+        "reference_depth_of_discharge": 1.0,
+        "end_of_life_capacity_fraction": 0.8,
+        "source": "https://www.lvwo-energy.com/Content/upload/PDF/2020543126/Container-energy-storage-system.pdf",
+        "scope": "illustrative_280Ah_LFP_cell_reference_applied_to_generic_pack_price"
+      }
+    },
+    "report_sha256": {
+      "manifest.json": "7750217c4e8d52a07c8ab84b4754105acf21ab4d21bd98f8c6625346c5ffe932",
+      "preflight.json": "032ca005ad19b67552b7f48c385202e69842dafa8d6177ff92883a914a4dd1f9",
+      "independent_audit.json": "1b127d944b1b650b2ac3f241c06275ad1cb80bfe792960d36887ad584d66c57a",
+      "monthly_metrics.csv": "ee6b51ded8c7a086cd65f6a16de02292994b012076f8488225215801a61108e0",
+      "daily_metrics.csv": "6915df65ab0b77b75cacd982efb9a258352d087a32de2785ecfd93744699934f",
+      "arm_configs/da_only.json": "668c3f894892d9c94dbf24c144cd6a4ca937cc90db01fc9568e242f9efd48643",
+      "arm_configs/all_auctions.json": "c041c972850aeb7908d63b942ae8a777e1fc81d7b11db8323243c64ef985d46b",
+      "arm_configs/da_xbid_43.json": "bc9c3d6c0c6c3ef1c20b8f0a6d2e0645c697cb02c755b90055eb29d541c2ca18",
+      "arm_configs/da_xbid_44.json": "c74539ea84db39b3ff0cf731f4de80818f5aac743c68c798bec33ab2c108adf9",
+      "arm_configs/da_xbid_45.json": "a212b45f8a541e6394b03223c27f4cc25e9704bcf47aa32d5888d14b2c0040be"
+    }
+  },
+  "all_auctions": {
+    "source_run": "july_2026_all_day_6000efc_four_auctions_xbid",
+    "raw_audit": "outputs/xbid_participation/farm_910/july_2026_all_day_6000efc_four_auctions_xbid/independent_audit.json",
+    "manifest": {
+      "status": "complete",
+      "identity": {
+        "configuration": "287f7cce5c631c6014597b79a14a8f73d92bcd8bcb5517a6ff08ad5339598efd",
+        "inputs": "dcd2cec70efee0fc9ba398bbc1b0534ebef28256332adafb7f9b81e8e1991624",
+        "market": "13047880047b0c8c3e384e0d64fc39670af0997cdc5922c963c5a86c4858f0f6",
+        "source": "94fe6e462ed406616b05d7963ea3bf4ef64dabfbbce7e334373f3180f5df174a"
+      },
+      "cases": [
+        "all_auctions",
+        "all_auctions_xbid_43",
+        "all_auctions_xbid_44",
+        "all_auctions_xbid_45"
+      ],
+      "completed": [
+        "all_auctions_xbid_45",
+        "all_auctions_xbid_43",
+        "all_auctions_xbid_44",
+        "all_auctions"
+      ],
+      "comparison": "four-auctions",
+      "git_revision": "c89741c368ac0779ea8cf5c912a162b5eb80dc73",
+      "workers": 8,
+      "solver_threads": 2
+    },
+    "preflight": {
+      "farm": 910,
+      "input_fingerprint": "dcd2cec70efee0fc9ba398bbc1b0534ebef28256332adafb7f9b81e8e1991624",
+      "days": [
+        "2026-07-01",
+        "2026-07-02",
+        "2026-07-03",
+        "2026-07-04",
+        "2026-07-05",
+        "2026-07-06",
+        "2026-07-07",
+        "2026-07-08",
+        "2026-07-09",
+        "2026-07-10",
+        "2026-07-11",
+        "2026-07-12",
+        "2026-07-13",
+        "2026-07-14",
+        "2026-07-15",
+        "2026-07-16",
+        "2026-07-17",
+        "2026-07-18",
+        "2026-07-19",
+        "2026-07-20",
+        "2026-07-21",
+        "2026-07-22",
+        "2026-07-23",
+        "2026-07-24",
+        "2026-07-25",
+        "2026-07-26",
+        "2026-07-27",
+        "2026-07-28",
+        "2026-07-29",
+        "2026-07-30",
+        "2026-07-31"
+      ],
+      "cache_bytes": 108535145,
+      "config_fingerprint": "287f7cce5c631c6014597b79a14a8f73d92bcd8bcb5517a6ff08ad5339598efd",
+      "pv_source_counts": {
+        "metered_ac": 1995,
+        "monthly_night_zero": 930,
+        "pvlib_historical_ghi": 27,
+        "pvlib_retained_exclusion": 24
+      },
+      "model": "four_cycle_tcn_core_029",
+      "cancellations": [
+        {
+          "day": "2026-07-13",
+          "auction": "IDA3",
+          "dataset": "ida3_prices",
+          "reason": "documented_cancelled_auction"
+        },
+        {
+          "day": "2026-07-16",
+          "auction": "IDA1",
+          "dataset": "ida1_prices",
+          "reason": "documented_cancelled_auction"
+        }
+      ],
+      "forecast_cutoffs": 2979,
+      "xbid_fingerprint": "13047880047b0c8c3e384e0d64fc39670af0997cdc5922c963c5a86c4858f0f6",
+      "xbid_market": {
+        "version": "nord-pt15-accepted-legs-hour-v1",
+        "seed": 43,
+        "first_delivery_day": "2026-07-01",
+        "last_delivery_day": "2026-07-31",
+        "source_table": "xbid_accepted_offers",
+        "source_days": 31,
+        "raw_legs": 1232676,
+        "distinct_legs": 1232676,
+        "distinct_economic_rows": 1176307,
+        "occurrences": "full multiplicity from one canonical source per economic row",
+        "records_sha256": "9747f9a573f3c33c7d805e3e1e6233bd8c4feaa5bd91fe0763d1c1101f6b2ca4",
+        "fingerprint": "13047880047b0c8c3e384e0d64fc39670af0997cdc5922c963c5a86c4858f0f6",
+        "source_files": [
+          "20260701XBID_OffertePubbliche.zip",
+          "20260702XBID_OffertePubbliche.zip",
+          "20260703XBID_OffertePubbliche.zip",
+          "20260704XBID_OffertePubbliche.zip",
+          "20260705XBID_OffertePubbliche.zip",
+          "20260706XBID_OffertePubbliche.zip",
+          "20260707XBID_OffertePubbliche.zip",
+          "20260708XBID_OffertePubbliche.zip",
+          "20260709XBID_OffertePubbliche.zip",
+          "20260710XBID_OffertePubbliche.zip",
+          "20260711XBID_OffertePubbliche.zip",
+          "20260712XBID_OffertePubbliche.zip",
+          "20260713XBID_OffertePubbliche.zip",
+          "20260714XBID_OffertePubbliche.zip",
+          "20260715XBID_OffertePubbliche.zip",
+          "20260716XBID_OffertePubbliche.zip",
+          "20260717XBID_OffertePubbliche.zip",
+          "20260718XBID_OffertePubbliche.zip",
+          "20260719XBID_OffertePubbliche.zip",
+          "20260720XBID_OffertePubbliche.zip",
+          "20260721XBID_OffertePubbliche.zip",
+          "20260722XBID_OffertePubbliche.zip",
+          "20260723XBID_OffertePubbliche.zip",
+          "20260724XBID_OffertePubbliche.zip",
+          "20260725XBID_OffertePubbliche.zip",
+          "20260726XBID_OffertePubbliche.zip",
+          "20260727XBID_OffertePubbliche.zip",
+          "20260728XBID_OffertePubbliche.zip",
+          "20260729XBID_OffertePubbliche.zip",
+          "20260730XBID_OffertePubbliche.zip",
+          "20260731XBID_OffertePubbliche.zip"
+        ],
+        "lot_mwh": 0.025,
+        "lookback_minutes": 60,
+        "volume_unit": "MW",
+        "phase_eligibility": "GME scheduled hours",
+        "execution": "uniform permutation of prior opposite-side award legs, full selected leg retired",
+        "mirror_handling": "first fill locks product/time/price group to its historical side"
+      },
+      "prepared_sha256": "b76cece04e5d7997bc234927cf2a0e4effa2640290131df6ad1d96329c39680b"
+    },
+    "battery": {
+      "capacity_mwh": 5.0,
+      "max_power_mw": 2.5,
+      "soc_min_percent": 7.0,
+      "soc_max_percent": 93.0,
+      "efficiency_convention": "combined",
+      "combined_charge_efficiency": 0.9486832980505138,
+      "combined_discharge_efficiency": 0.9486832980505138,
+      "self_discharge_per_hour": 0.0,
+      "assumption_status": "illustrative_not_confirmed_battery_specification",
+      "daily_cycle_limit_efc": 2.0,
+      "daily_cycle_timezone": "Europe/Rome",
+      "daily_cycle_limit_scope": "auction_only"
+    },
+    "degradation": {
+      "model": "throughput",
+      "cost_eur_per_mwh_throughput": null,
+      "replacement_cost_eur": null,
+      "stress_coefficient": 0.000524,
+      "stress_exponent": 2.03,
+      "segment_count": 8,
+      "assumptions": "Amortize the 2025 BNEF stationary-storage pack replacement price over 6000 full nominal internal-energy cycles. The 280 Ah LFP cell reference specifies at least 6000 cycles at 100% depth of discharge to 80% residual capacity. The study holds capacity fixed and prices AC charge plus discharge using the configured efficiencies.\n",
+      "replacement_economics": {
+        "pack_price_usd_per_kwh": 70.0,
+        "cost_year": 2025,
+        "price_scope": "global_stationary_storage_pack_average_not_installed_BESS",
+        "price_source": "https://about.bnef.com/insights/clean-transport/lithium-ion-battery-pack-prices-fall-to-108-per-kilowatt-hour-despite-rising-metal-prices-bloombergnef/",
+        "price_publication_date": "2025-12-09",
+        "usd_per_eur": 1.1637,
+        "fx_date": "2025-12-09",
+        "fx_source": "https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=OJ%3AC_202506387",
+        "additional_replacement_eur_per_kwh": 0.0,
+        "salvage_fraction": 0.0,
+        "retrieved_on": "2026-10-19"
+      },
+      "throughput_lifetime": {
+        "cycle_life": 6000,
+        "reference_depth_of_discharge": 1.0,
+        "end_of_life_capacity_fraction": 0.8,
+        "source": "https://www.lvwo-energy.com/Content/upload/PDF/2020543126/Container-energy-storage-system.pdf",
+        "scope": "illustrative_280Ah_LFP_cell_reference_applied_to_generic_pack_price"
+      }
+    },
+    "report_sha256": {
+      "manifest.json": "c476c2980539c251bbb41274227bcfce4edbc24dad76fc1d9ed243c69fbc05c0",
+      "preflight.json": "032ca005ad19b67552b7f48c385202e69842dafa8d6177ff92883a914a4dd1f9",
+      "independent_audit.json": "8120d835afe3d96c33ee48c12fab87563f31388cf2b00b1a126fc2cd682bbe9d",
+      "monthly_metrics.csv": "7ab3a8283bc2535577eca2d8765ffeea0a2e435f7ef31a6e929d33a65b3b14c7",
+      "daily_metrics.csv": "5bf058b74091a606a6cad845662b9836eefe38df82799ed160544f0012761684",
+      "arm_configs/all_auctions.json": "c041c972850aeb7908d63b942ae8a777e1fc81d7b11db8323243c64ef985d46b",
+      "arm_configs/all_auctions_xbid_43.json": "ad4999c86485b6c853faefb7cfc71ede02bf69a73ad95b795487c121c72a03b9",
+      "arm_configs/all_auctions_xbid_44.json": "408584fbf44140aafb59b6474f67180dfaa658eb801f82951744a3813ed44d7e",
+      "arm_configs/all_auctions_xbid_45.json": "d6f99f78d616cbd3493bdfa61ba3564542b6502793b11f6232f6805641e8e58d"
+    }
+  }
+}

@@ -6,7 +6,7 @@ At each quarter-hour start the farm has two decisions on different clocks. For t
 
 The July 2026 NORD **all-auctions comparison** pairs a DA + IDA1 + IDA2 + IDA3 baseline with the same auction participation plus XBID under execution seeds 43, 44 and 45 (`all_auctions_xbid_43`, `all_auctions_xbid_44`, `all_auctions_xbid_45`). Each arm uses the same inputs and physical tracking policy, carries its own SOC and ledger across days, and replans its later auctions from its own state. This measures the incremental effect of adding continuous corrections to a farm already trading all four auctions. The separate DA-only comparison applies XBID to a day-ahead-only position. Its results answer a different participation question. [Experiment configuration](../configs/research/xbid_farm910_july.yaml) · [Participation arms](../scripts/run_xbid_participation.py)
 
-The current specification limits both battery planning and trade selection to products starting in the next two hours. It values inventory at Italian midnight only when that instant falls within two hours of the decision. All strategies use a 6,000-cycle wear calibration. The archived July comparison below used the earlier day-long planner and a higher wear charge. Its four-auction control was reused after verification of all 21 output files. [July comparison](results/xbid_farm910_july_2026_four_auctions/summary.md) · [Control provenance](results/xbid_farm910_july_2026_four_auctions/reused_control.json)
+The two July configurations at the 6,000-cycle wear rate both trade products starting within two hours. The short-horizon adviser limits battery planning to those delivery starts and values inventory at Italian midnight only when midnight is within two hours of the decision. The all-day adviser plans through local midnight, extending through the last open next-day product if its delivery ends later, and values 50% SOC at the final modeled boundary of every solve. The equations below describe the short-horizon policy. The first July study used the all-day adviser with a higher wear charge. [Two-hour configuration](../configs/research/xbid_farm910_july.yaml) · [All-day configuration](../configs/research/xbid_farm910_july_all_day.yaml) · [Original July comparison](results/xbid_farm910_july_2026_four_auctions/summary.md)
 
 Auction planning uses the cached gate-specific **Chronos-2** price forecasts. The trading adviser uses forecast PV from farm 910's selected `four_cycle_tcn_core_029` neural model. Its weather issue must have been available by the decision time. The neural artifact was selected after July, so the model selection itself is retrospective. Physical delivery uses the curated PV series. Auction and imbalance settlement use historical prices, and each XBID fill uses the price of its sampled historical counterparty. [Study configuration](../configs/research/xbid_farm910_july.yaml) · [Archived input receipt](results/xbid_farm910_july_2026/preflight.json)
 
@@ -15,6 +15,12 @@ Auction planning uses the cached gate-specific **Chronos-2** price forecasts. Th
 With the revised wear charge and adviser, adding XBID to DA raised median July operating profit by **€1,612.39** and reduced absolute imbalance by **32.23 MWh (21.43%)**. Adding XBID to all four auctions lowered median profit by **€368.93** and reduced absolute imbalance by **2.63 MWh (2.17%)**. All three seeds gave the same direction of profit change in each comparison. [Revised July benchmark and all eight trajectories](results/xbid_farm910_july_2026_two_hour_6000efc/summary.md)
 
 For the four-auction seed with median profit, XBID improved imbalance settlement by €2,910.76 and reduced wear by €894.65. Net XBID purchases cost €2,428.67, and reoptimized auctions earned €1,745.66 less. All four-auction trajectories ended with the same 2.00 MWh in the battery. [Matched cash and energy differences](results/xbid_farm910_july_2026_two_hour_6000efc/paired_monthly_deltas.csv)
+
+## July results with the all-day adviser at the same wear rate
+
+Restoring both the day-long battery plan and the 50% end-state valuation reduced July absolute imbalance from **118.20 to 54.78 MWh** for DA + XBID and from **118.77 to 56.01 MWh** for four auctions + XBID. Curtailment increased from **4.86 to 8.91 MWh** and from **5.36 to 9.95 MWh**, respectively. All figures are medians over the same three seeds. The DA-only and four-auction no-XBID controls reproduced their bids and realized dispatch exactly. [All-day results and comparison at equal wear](results/xbid_farm910_july_2026_all_day_6000efc/summary.md)
+
+The all-day battery plan saw provisional IDA3 quantities at 1,170 decision times in each four-auction XBID trajectory. None belonged to a directly tradable product at those cutoffs. The adviser applied the 50% target at midnight in 2,793 solves per seed and at a later boundary in 180. In this comparison the physical look-ahead and the timing of the inventory target changed together. [Four-auction audit](results/xbid_farm910_july_2026_all_day_6000efc/four_auction_audit.json)
 
 ## Archived July results across auction strategies
 
@@ -180,6 +186,12 @@ With full recoverable release this is exactly $D_j-f_j$. The closest forecast ma
 
 This formula measures error against the *same release and same forecast* before and after the trade. If $F_j\ne0$, error against the immediately **binding** position is $e_j(\alpha,f_j)+F_j$. Subsequent auctions can revise $F_j$, realized PV can differ, and the greedy tracker can choose a different battery action. Consequently the inequality for $|D_j-f_j|$ gives no monotonic guarantee for realized absolute imbalance, profit, battery throughput or curtailment. Joint optimization over quotes and battery controls would be a different decision problem. In this replay the MPC first finds physical controls under fixed $S_j$; the order rule and the execution model then map that plan to a revised ledger.
 
+## Repeated trades for one delivery quarter
+
+A 15:00 delivery product can receive orders at 13:00, 13:15, 13:30, 13:45, 14:00 and 14:15 in the ordinary July afternoon session. Its gate closes at 14:30. Every decision rebuilds the binding position for that product from auction commitments and all prior net XBID fills. A partial fill changes the next calculation by the filled amount. The unfilled remainder expires at that cutoff.
+
+For example, in the all-day, 6,000-cycle DA + XBID run (seed 43), the July 2 08:45 product had an initial binding sale of 0.30792 MWh. The simulated 06:45 sale of 0.175 MWh raised the position to 0.48292 MWh. The 08:00 sale of 0.125 MWh for the same product raised it to 0.60792 MWh. [All-day July execution results](results/xbid_farm910_july_2026_all_day_6000efc/summary.md)
+
 ## Worked example at 13:00 CEST on 8 July 2026
 
 The following numbers are **illustrative**, chosen to show both sides of the market. The gate calendar and the farm's 6.638 MW export limit are the study inputs. At 13:00, the delivery quarters starting at 13:00, 13:15 and 13:30 have closed. Eligible starts run from 13:45 through 15:00, inclusive. The forecast plan begins at 13:15, so the battery can reserve energy for two closed quarters before the first tradable one. Under the configured six-hour lag, the day's 06:00 UTC weather issue becomes available at 14:00 CEST, after this decision. [July market timetable](https://www.mercatoelettrico.org/Portals/0/Documents/en-US/20260113DTF03rev14MPE_en.pdf)
@@ -254,4 +266,10 @@ To run both revised July comparisons, set `DATA_ROOT` to the project data direct
 
 ```bash
 python scripts/run_xbid_participation.py --data-root "$DATA_ROOT" --comparison matched --workers 8 --run
+```
+
+For the all-day adviser with the same wear rate, select its archived horizon and end-state settings explicitly.
+
+```bash
+python scripts/run_xbid_participation.py --config configs/research/xbid_farm910_july_all_day.yaml --data-root "$DATA_ROOT" --comparison matched --workers 8 --run
 ```

@@ -48,6 +48,16 @@ def test_all_july_profiles_amortize_the_stationary_pack_over_6000_full_internal_
         assert aging.cost_eur_per_mwh_throughput == pytest.approx(expected_rate)
 
 
+def test_july_all_day_comparison_changes_only_advisory_horizon_and_inventory_timing():
+    configs = Path(__file__).resolve().parents[2] / "configs/research"
+    reference = load_config(configs / "xbid_farm910_july.yaml")
+    all_day = load_config(configs / "xbid_farm910_july_all_day.yaml")
+    reference["continuous_optimization"]["run_id"] = "july_2026_all_day_6000efc"
+    reference["xbid"].update(planning_horizon_policy="legacy_remainder_of_day",
+                             terminal_soc_policy="legacy_horizon_end")
+    assert all_day == reference
+
+
 def test_matched_one_bounded_queue_shared_inputs_and_verified_control(tmp_path, monkeypatch):
     from concurrent.futures import Future
     import json

@@ -5,8 +5,10 @@ import ast
 import hashlib
 import json
 from pathlib import Path
+import pickle
 import re
 import shutil
+import sys
 
 import numpy as np
 import pandas as pd
@@ -15,6 +17,10 @@ import pandas as pd
 CONTROLS = ("da_only", "all_auctions")
 SEEDS = (43, 44, 45)
 NAMES = {"da_only": "DA", "all_auctions": "DA + IDA1–3"}
+SHORT = ("trading_window", "midnight_in_trading_window")
+ALL_DAY = ("legacy_remainder_of_day", "legacy_horizon_end")
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))  # The trusted replay pickles contain objects defined by this checkout.
 
 
 def read_json(path):
@@ -65,12 +71,18 @@ def read_study(root, control):
         require(np.isclose(monthly.at[arm, "wear_eur"], rate * monthly.at[arm, "throughput_mwh"])
                 and np.isclose(audit["arms"][arm]["wear_eur_per_mwh_ac_throughput"], rate),
                 "Realized or audited wear differs from the resolved calibration")
+        if arm in seed_arms(control):
+            evidence = audit["arms"][arm]["advisory_inventory"]
+            require(all(evidence[k] == config["xbid"][k] for k in
+                        ("planning_horizon_policy", "terminal_soc_policy", "horizon_minutes")),
+                    "Adviser policies differ from the resolved configuration")
     return monthly, daily, audit, manifest, preflight
 
 
-def summary(out, monthly, audits, preflight, execution):
+def summary(out, monthly, audits, preflight, execution, policy, horizon_result):
     pv = monthly.pv_mwh.iloc[0]
-    lines = ["# Farm 910 · July 2026 · Continuous trading in NORD", "",
+    horizon_name = "All-day physical planning" if policy == ALL_DAY else "Two-hour physical planning"
+    lines = [f"# Farm 910 · July 2026 · {horizon_name} with continuous trading in NORD", "",
         f"The curated July series contains {pv:,.2f} MWh of PV generation across 2,976 quarters. "
         "Each comparison adds simulated XBID corrections to the same auction strategy. "
         "DA uses the day-ahead auction. DA + IDA1–3 also participates in all three intraday auctions. "
@@ -123,21 +135,36 @@ def summary(out, monthly, audits, preflight, execution):
             r = monthly.loc[arm]
             lines.append(f"| {NAMES[control]} | {arm[-2:]} | {r.requested_mwh:,.3f} | {r.xbid_sold_mwh:,.3f} | "
                 f"{r.xbid_bought_mwh:,.3f} | {r.unfilled_mwh:,.3f} | {r.fill_volume_pct:.2f}% | {r.xbid_cash_eur:+,.2f} |")
-    inv = audits[0]["arms"]["da_xbid_43"]["advisory_inventory"]
-    n_provisional = [audits[1]["arms"][a]["ida3_planning"]["eligible_decision_product_pairs"] for a in seed_arms("all_auctions")]
+    repeats = execution["same_product_fills"]
+    lines.extend(["", "Counterparty fills for the same delivery product at a single cutoff count as one executed correction. "
+        "Later signed fills accumulate on that product. A later purchase can offset an earlier sale.",
+        "", "| Auction strategy | Seed | Products with fills | Products filled at two or more cutoffs | Products both bought and sold across cutoffs |",
+        "|---|---:|---:|---:|---:|"])
+    for control in CONTROLS:
+        for arm in seed_arms(control):
+            counts = repeats[arm]
+            lines.append(f"| {NAMES[control]} | {arm[-2:]} | {counts['products_filled']:,} | "
+                         f"{counts['products_filled_at_multiple_cutoffs']:,} | {counts['products_with_both_fill_signs']:,} |")
+    example = repeats["da_xbid_43"].get("example")
+    if example:
+        trades = ", then ".join(f"{'sold' if leg['mwh'] > 0 else 'bought'} {abs(leg['mwh']):.3f} MWh at {leg['cutoff_local']}"
+                                for leg in example["corrections"])
+        lines.extend(["", f"For the 2 July 08:45 delivery product, DA + XBID seed 43 began at {example['auction_mwh']:+.6f} MWh, "
+            f"{trades} Italian time. The signed XBID total was {example['xbid_mwh']:+.3f} MWh, "
+            f"giving a final commitment of {example['final_mwh']:+.6f} MWh."])
     pv_counts = preflight["pv_source_counts"]
     estimated = sum(n for kind, n in pv_counts.items() if kind.startswith("pvlib_"))
     lines.extend(["", "The adviser can trade quarter-hour delivery products starting within two hours of its decision. "
         "It requests a sale for forecast surplus or recoverable curtailed PV, and a purchase for forecast shortfall, after accounting for battery dispatch. "
         "Only filled orders change the binding position. The real-time battery controller tracks that position, and later auctions reoptimize from the resulting state. "
         "An unfilled quantity can be requested again at the next cutoff.", "",
-        f"The physical plan also covers product starts within two hours. It projects the locked current quarter and values a 50% "
-        f"inventory target at local midnight only when midnight lies within that window. In the DA seed-43 trajectory the target applied in "
-        f"{inv['solved_with_target']:,} of {inv['solved']:,} advisory solves. The auction plans have a 40% midnight minimum and a two-AC-EFC daily limit.",
+        ("The physical plan starts after the locked current quarter and covers the rest of the local delivery day. If an open product within the two-hour trading window ends later, the physical plan extends through its delivery. A soft 50% inventory target is valued at the final boundary of each solved plan, including boundaries after midnight."
+         if policy == ALL_DAY else
+         "The physical plan starts after the locked current quarter and covers product starts within two hours. A soft 50% inventory target is valued at local midnight only when midnight falls inside that window."),
+        "", "Auction plans have a 40% midnight minimum and a daily limit of two AC EFC. The advisory target is a planning cost and does not enter realized profit.",
+        "", *inventory_notes(audits, execution["advisory_outcomes"]),
         "", *advisory_notes(execution["advisory_outcomes"]),
-        "", ("The provisional IDA3 quantity from the earlier IDA2 plan entered none of the solved two-hour horizons in any four-auction XBID run."
-             if not any(n_provisional) else "Eligible provisional IDA3 product observations in the solved four-auction horizons totaled "
-             + ", ".join(f"{n:,}" for n in n_provisional) + " for seeds 43, 44 and 45."), "",
+        "", *(horizon_result or []),
         "## Historical inputs and interpretation", "",
         f"Curated PV uses {pv_counts['metered_ac']:,} metered quarters, {pv_counts['monthly_night_zero']:,} nighttime zeros and {estimated:,} modeled quarters. "
         "Decisions use the latest released deterministic weather issue and reviewed farm PV model. Auction decisions use gate-specific Chronos-2 median forecasts. "
@@ -145,11 +172,33 @@ def summary(out, monthly, audits, preflight, execution):
         "", "The fill proxy draws accepted opposite-side award legs from the preceding hour of the open session for the same NORD product. "
         "A selected leg is retired after its first use, including any unused volume. Historical awards provide a reference for transaction prices and sizes. "
         "Live order availability, queue priority, bid–ask depth and price impact are unobserved. The three seeds describe sensitivity to this fill proxy in one realized month.",
-        "", "The earlier July replay used an end-of-day advisory horizon and a higher wear coefficient. Comparing its outcomes to this study combines changes in inventory valuation, look-ahead and wear pricing.",
-        "", execution["description"],
+        "", ("The original all-day July replay used the same horizon and terminal inventory rule with a higher wear coefficient."
+             if policy == ALL_DAY else "The original all-day July replay used a higher wear coefficient. Comparing its outcomes to this two-hour study changes inventory valuation, look-ahead and wear pricing."),
+        "", execution["description"] + " The provenance record gives the raw audit paths, source revisions and file hashes for both matched comparisons.",
         "", "[Monthly metrics](monthly_metrics.csv) · [Daily metrics](daily_metrics.csv) · [Monthly paired differences](paired_monthly_deltas.csv) · [Daily paired differences](paired_daily_deltas.csv) · [Seed ranges](seed_summary.csv)",
         "", "[DA daily comparison](da_comparison.png) · [Four-auction daily comparison](four_auction_comparison.png) · [Provenance](provenance.json) · [DA comparison audit](da_audit.json) · [Four-auction comparison audit](four_auction_audit.json)", ""])
     (out / "summary.md").write_text("\n".join(lines))
+
+
+def inventory_notes(audits, outcomes):
+    lines = ["| Auction strategy | Seed | Solved plans | Valued inventory targets | Horizon ends at next midnight | Horizon ends after next midnight |",
+             "|---|---:|---:|---:|---:|---:|"]
+    for control, audit in zip(CONTROLS, audits):
+        for arm in seed_arms(control):
+            inv = audit["arms"][arm]["advisory_inventory"]
+            timing = outcomes[arm]
+            lines.append(f"| {NAMES[control]} | {arm[-2:]} | {inv['solved']:,} | {inv['solved_with_target']:,} | "
+                         f"{timing['ends_at_next_midnight']:,} | {timing['ends_after_next_midnight']:,} |")
+    lines.extend(["", "IDA2 can supply an incremental IDA3 position forecast while IDA3 is still open for submission. "
+        "The following counts cover attempted four-auction advisory horizons. A product can appear at several decisions. "
+        "Only the subset inside the commercial window and open XBID session is directly tradable.",
+        "", "| Seed | Decisions with IDA3 forecast | Product observations | Distinct delivery products | Maximum gross forecast in one decision (MWh) | Tradable observations |",
+        "|---:|---:|---:|---:|---:|---:|"])
+    for arm in seed_arms("all_auctions"):
+        v = audits[1]["arms"][arm]["ida3_planning"]
+        lines.append(f"| {arm[-2:]} | {v['active_decisions']:,} | {v['eligible_decision_product_pairs']:,} | "
+                     f"{v['distinct_eligible_delivery_products']:,} | {v['maximum_gross_mwh_per_decision']:.3f} | {v['eligible_tradable_pairs']:,} |")
+    return lines
 
 
 def execution_history(root, manifest, initial_workers):
@@ -207,10 +256,15 @@ def advisory_outcomes(root, arm):
     require(len(dispatched) == len(cuts) and dispatched.dispatch_policy.eq("track_committed_grid").all(),
             "Greedy physical tracking missing at a rejected decision")
     closed = pd.to_datetime(d.loc[d.status.eq("no_open_products"), "cutoff_utc"], utc=True)
+    solved = d.loc[d.has_plan.eq(True)]
+    end = pd.to_datetime(solved.horizon_end_utc, utc=True)
+    midnight = (pd.to_datetime(solved.cutoff_utc, utc=True).dt.tz_convert("Europe/Rome").dt.normalize()
+                + pd.DateOffset(days=1)).dt.tz_convert("UTC")
     return {"optimal":int(d.status.eq("optimal").sum()), "other_plans":int((d.has_plan.eq(True) & ~d.status.eq("optimal")).sum()),
             "no_open_products":len(closed), "failure_reasons":reasons,
             "closed_cutoffs_utc":[t.isoformat() for t in closed], "rejected_cutoffs_utc":[t.isoformat() for t in cuts],
-            "max_grid_residual_mw":max(differences) if differences else None}
+            "max_grid_residual_mw":max(differences) if differences else None,
+            "ends_at_next_midnight":int(end.eq(midnight).sum()), "ends_after_next_midnight":int(end.gt(midnight).sum())}
 
 
 def advisory_notes(outcomes):
@@ -225,6 +279,9 @@ def advisory_notes(outcomes):
             label = NAMES[control] + " + XBID " + ", ".join(seeds)
             note = (f"{label} had {result['optimal']:,} optimal plans per seed and "
                     f"{result['no_open_products']} cutoffs with no open scored product.")
+            closed = pd.to_datetime(result["closed_cutoffs_utc"], utc=True).tz_convert("Europe/Rome")
+            if 0 < len(closed) <= 4 and len(set(closed.date)) == 1:
+                note += f" Those cutoffs fell on {closed[0]:%d %B} at " + ", ".join(t.strftime("%H:%M") for t in closed) + " Italian time."
             if result["other_plans"]:
                 note += f" A further {result['other_plans']} decisions per seed returned a usable plan."
             cuts = pd.to_datetime(result["rejected_cutoffs_utc"], utc=True).tz_convert("Europe/Rome")
@@ -239,7 +296,135 @@ def advisory_notes(outcomes):
     return notes[:-1]
 
 
-def combine(da_root, all_root, out, initial_workers=None):
+def same_product_fills(root, arm):
+    csv = root / "runs" / arm / "csv"
+    legs = pd.read_csv(csv / "xbid_fills.csv", usecols=["interval_id", "cutoff_utc", "signed_mwh"])
+    by_cutoff = legs.groupby(["interval_id","cutoff_utc"]).signed_mwh.sum()
+    products = by_cutoff.groupby(level="interval_id").agg(["size","min","max"])
+    result = {"products_filled":len(products), "products_filled_at_multiple_cutoffs":int(products["size"].ge(2).sum()),
+              "products_with_both_fill_signs":int((products["min"].lt(0) & products["max"].gt(0)).sum())}
+    delivery = pd.Timestamp("2026-07-02 08:45", tz="Europe/Rome").tz_convert("UTC").isoformat()
+    if arm == "da_xbid_43" and delivery in products.index and products.at[delivery,"size"] >= 2:
+        corrections = by_cutoff.loc[delivery].sort_index()
+        totals = pd.read_csv(csv / "realized_dispatch.csv", usecols=["interval_id","auction_position_mwh",
+                             "xbid_position_mwh","net_position_mwh"]).set_index("interval_id").loc[delivery]
+        require(np.isclose(corrections.sum(), totals.xbid_position_mwh) and
+                np.isclose(totals.auction_position_mwh + corrections.sum(), totals.net_position_mwh),
+                "Example product commitments do not reconcile")
+        result["example"] = {"delivery_utc":delivery, "auction_mwh":float(totals.auction_position_mwh),
+                             "xbid_mwh":float(totals.xbid_position_mwh), "final_mwh":float(totals.net_position_mwh),
+                             "corrections":[{"cutoff_local":pd.Timestamp(t).tz_convert("Europe/Rome").strftime("%H:%M"),
+                                             "mwh":float(value)} for t,value in corrections.items()]}
+    return result
+
+
+def compare_forecast_inputs(current_root, previous_root, current_preflight, previous_preflight):
+    bundles = []
+    for root, receipt in ((current_root,current_preflight), (previous_root,previous_preflight)):
+        with (root / "prepared.pkl").open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == receipt["prepared_sha256"],
+                    "Prepared replay data differs from its preflight receipt")
+            stream.seek(0)
+            prepared = pickle.load(stream)
+        require(prepared["input_fingerprint"] == receipt["input_fingerprint"], "Wrong inputs inside prepared replay")
+        provenance = dict(prepared["provenance"])
+        provenance.pop("weather_forecasts")
+        bundles.append((prepared["forecast_provider"]._bundles, provenance))
+    (current, shared), (previous, previous_shared) = bundles
+    require(shared == previous_shared, "Non-weather input provenance differs across horizons")
+    require(current.keys() == previous.keys(), "Different forecast information cutoffs")
+    common = current_only = previous_only = 0
+    for cutoff, this in current.items():
+        before = previous[cutoff]
+        require(this.forecast_vintage == before.forecast_vintage and this.available_at == before.available_at,
+                "Different PV or weather forecast vintage or release time at " + cutoff)
+        overlap = before.values.index.intersection(this.values.index)
+        require(this.values.loc[overlap].equals(before.values.loc[overlap]), "Forecast inputs differ at " + cutoff)
+        common += len(overlap)
+        current_only += len(this.values) - len(overlap)
+        previous_only += len(before.values) - len(overlap)
+    return {"cutoffs":len(current), "identical_shared_delivery_rows":common, "only_all_day_rows":current_only,
+            "only_two_hour_rows":previous_only, "all_day_input_fingerprint":current_preflight["input_fingerprint"],
+            "two_hour_input_fingerprint":previous_preflight["input_fingerprint"]}
+
+
+def cross_horizon(reference, roots, monthly, daily, audits, preflights):
+    """Compare the same seed and auction access with the audited two-hour physical adviser."""
+    saved = read_json(reference / "provenance.json")
+    previous = pd.read_csv(reference / "monthly_metrics.csv", index_col="arm")
+    previous_days = pd.read_csv(reference / "daily_metrics.csv").set_index(["arm", "delivery_day"])
+    pd.testing.assert_series_equal(monthly.matched_control.sort_index(), previous.matched_control.sort_index())
+    pd.testing.assert_series_equal(daily.matched_control.sort_index(), previous_days.matched_control.sort_index())
+    checked_configs = []
+    control_differences = {}
+    previous_root = roots[0].parent / saved["da_only"]["source_run"]
+    overlap = compare_forecast_inputs(roots[0], previous_root, preflights[0], saved["da_only"]["preflight"])
+    for control, root, audit, pre, prefix in zip(CONTROLS, roots, audits, preflights, ("da","four_auction")):
+        old = saved[control]
+        old_audit = read_json(reference / f"{prefix}_audit.json")
+        require(old["manifest"]["status"] == "complete" and old_audit["status"] == "passed", "Incomplete two-hour reference")
+        for key in ("xbid_fingerprint", "pv_source_counts", "days", "model", "cancellations"):
+            require(old["preflight"][key] == pre[key], "Cross-horizon input difference in " + key)
+        require(old_audit["chronos_common_inputs"] == audit["chronos_common_inputs"], "Cross-horizon Chronos forecast inputs differ")
+        dispatch_fields = ["start", "net_profit_eur", "imbalance_mwh", "curtailment_mw", "degradation_eur",
+                           "pv_ac_mw", "energy_end_mwh"]
+        ledger = Path("runs") / control / "csv/realized_dispatch.csv"
+        left, right = (pd.read_csv(folder / ledger, usecols=dispatch_fields).set_index("start")
+                       for folder in (root, root.parent / old["source_run"]))
+        require(left.index.equals(right.index), "Different quarter-hour control grids")
+        control_differences[control] = (left-right).abs().max().to_dict()
+        for arm in [control, *seed_arms(control)]:
+            cfg = read_json(root / "arm_configs" / f"{arm}.json")
+            require(cfg["battery"] == old["battery"] and cfg["degradation"] == old["degradation"],
+                    "Different cross-horizon battery or degradation inputs")
+            if arm != control:
+                inv = old_audit["arms"][arm]["advisory_inventory"]
+                require((inv["planning_horizon_policy"], inv["terminal_soc_policy"]) == SHORT
+                        and inv["horizon_minutes"] == 120, "Expected two-hour physical reference")
+            raw = root.parent / old["source_run"] / "arm_configs" / f"{arm}.json"
+            require(hashlib.sha256(raw.read_bytes()).hexdigest() == old["report_sha256"][f"arm_configs/{arm}.json"],
+                    "Two-hour arm configuration differs from its audited snapshot")
+            prior = read_json(raw)
+            for settings in (prior, cfg):
+                settings["continuous_optimization"].pop("run_id")
+                settings["xbid"].pop("planning_horizon_policy")
+                settings["xbid"].pop("terminal_soc_policy")
+            require(prior == cfg, "Unexpected cross-horizon configuration difference for " + arm)
+            checked_configs.append(arm)
+    delta = monthly.drop(columns="matched_control").sub(previous.drop(columns="matched_control"))
+    delta_days = daily.drop(columns="matched_control").sub(previous_days.drop(columns="matched_control"))
+    require(np.allclose(delta.pv_mwh, 0) and np.allclose(delta_days.pv_mwh, 0), "Cross-horizon realized PV differs")
+    delta["matched_control"] = monthly.matched_control
+    delta_days["matched_control"] = daily.matched_control
+    lines = ["## Same-wear comparison with the two-hour physical plan", "",
+        "Both runs use the same 6,000-cycle wear calibration, commercial trading window, PV and market inputs. "
+        "The all-day adviser extends physical look-ahead and moves the soft inventory target to each plan’s final boundary. "
+        "The differences measure the joint effect of those changes. Each row compares the same auction access and execution seeds.",
+        "", f"The two forecasts used the same weather issues at all {overlap['cutoffs']:,} cutoffs. The weather and PV values matched exactly on "
+        f"{overlap['identical_shared_delivery_rows']:,} shared cutoff–delivery rows. The all-day preparation included "
+        f"{overlap['only_all_day_rows']:,} extra rows for its longer horizon.",
+        "", "| Auction strategy with XBID | Two-hour median profit (€) | All-day median profit (€) | Profit change (€) | Two-hour median absolute imbalance (MWh) | All-day median absolute imbalance (MWh) | Imbalance change (MWh) | Curtailment change (MWh) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for control in CONTROLS:
+        names = seed_arms(control)
+        before = previous.loc[names].median(numeric_only=True)
+        after = monthly.loc[names].median(numeric_only=True)
+        val = after-before
+        lines.append(f"| {NAMES[control]} | {before.net_profit_eur:,.2f} | {after.net_profit_eur:,.2f} | {val.net_profit_eur:+,.2f} | "
+                     f"{before.abs_imbalance_mwh:,.2f} | {after.abs_imbalance_mwh:,.2f} | {val.abs_imbalance_mwh:+,.2f} | {val.curtailment_mwh:+,.2f} |")
+    control_changes = delta.loc[list(CONTROLS), ["net_profit_eur","abs_imbalance_mwh","curtailment_mwh"]]
+    if np.allclose(control_changes, 0, rtol=0, atol=1e-5):
+        lines.extend(["", "The two auction-only controls reproduced the same profit, absolute imbalance and curtailment in both runs."])
+    lines.extend(["", "Table changes are differences between the two sets of three-seed medians. The CSVs give the all-day result minus the two-hour result for each individual strategy and seed.",
+        "", "[Monthly cross-horizon differences](cross_horizon_monthly_deltas.csv) · [Daily cross-horizon differences](cross_horizon_daily_deltas.csv)", ""])
+    files = ("monthly_metrics.csv", "daily_metrics.csv", "da_audit.json", "four_auction_audit.json", "provenance.json")
+    proof = {"reference_report":reference.name, "reference_input_sha256":{p:hashlib.sha256((reference/p).read_bytes()).hexdigest() for p in files},
+             "matched_resolved_arm_configs":checked_configs, "forecast_comparison":overlap,
+             "maximum_absolute_control_interval_differences":control_differences, "direction":"all_day_minus_two_hour"}
+    return delta, delta_days, lines, proof
+
+
+def combine(da_root, all_root, out, initial_workers=None, compare_two_hour=None):
     roots = (da_root, all_root)
     monthly, daily, audits, manifests, preflights = zip(*(read_study(root, ctrl) for root, ctrl in zip(roots, CONTROLS)))
     require(manifests[0]["identity"] == manifests[1]["identity"], "Inputs, shared configuration or simulation code differ")
@@ -255,6 +440,7 @@ def combine(da_root, all_root, out, initial_workers=None):
     left, right = (frame.loc["all_auctions"].sort_index(axis=1) for frame in daily)
     pd.testing.assert_frame_equal(left, right, rtol=1e-9, atol=1e-7)
     frames, days, shifts, daily_shifts, spreads = [], [], [], [], []
+    policies = set()
     for control, month, day, audit in zip(CONTROLS, monthly, daily, audits):
         names = [control, *seed_arms(control)]
         values = month.loc[names].filter(regex=r"^(?!delta_)").copy()
@@ -265,37 +451,51 @@ def combine(da_root, all_root, out, initial_workers=None):
                            names=["arm", "delivery_day"])
         for arm in names[1:]:
             inv = audit["arms"][arm]["advisory_inventory"]
-            require((inv["planning_horizon_policy"], inv["terminal_soc_policy"], inv["horizon_minutes"]) ==
-                    ("trading_window", "midnight_in_trading_window", 120), "Wrong physical horizon or inventory policy")
+            policies.add((inv["planning_horizon_policy"], inv["terminal_soc_policy"]))
+            require(inv["horizon_minutes"] == 120, "Wrong commercial trading window")
         spread = values.loc[names[1:]].agg(["min", "median", "max"]).T.rename_axis("metric").reset_index()
         spreads.append(spread.assign(matched_control=control))
         frames.append(values.assign(matched_control=control))
         days.append(historical.assign(matched_control=control))
         shifts.append(paired.assign(matched_control=control))
         daily_shifts.append(by_day.assign(matched_control=control))
-    merged = pd.concat(frames)
+    require(len(policies) == 1 and policies <= {SHORT, ALL_DAY}, "Mixed or unknown physical adviser policies")
+    policy = policies.pop()
+    merged, merged_days = pd.concat(frames), pd.concat(days)
     require(merged.index.is_unique and merged.pv_mwh.max()-merged.pv_mwh.min() < 1e-6, "Strategies or PV differ")
     execution = execution_history(da_root, manifests[0], initial_workers)
     outcomes = {arm:advisory_outcomes(root, arm) for control, root in zip(CONTROLS, roots) for arm in seed_arms(control)}
     execution["advisory_outcomes"] = outcomes
+    execution["same_product_fills"] = {arm:same_product_fills(root, arm) for control, root in zip(CONTROLS, roots)
+                                       for arm in seed_arms(control)}
+    cross = None
+    if compare_two_hour is not None:
+        require(policy == ALL_DAY, "Expected all-day configuration for comparison with the two-hour physical adviser")
+        cross = cross_horizon(compare_two_hour, roots, merged, merged_days, audits, preflights)
     out.mkdir(parents=True, exist_ok=True)
     merged.to_csv(out / "monthly_metrics.csv")
-    pd.concat(days).to_csv(out / "daily_metrics.csv")
+    merged_days.to_csv(out / "daily_metrics.csv")
     pd.concat(shifts).to_csv(out / "paired_monthly_deltas.csv")
     pd.concat(daily_shifts).to_csv(out / "paired_daily_deltas.csv")
     pd.concat(spreads).to_csv(out / "seed_summary.csv", index=False)
     source = {"execution_history":execution}
+    if cross:
+        cross[0].to_csv(out / "cross_horizon_monthly_deltas.csv")
+        cross[1].to_csv(out / "cross_horizon_daily_deltas.csv")
+        source["same_wear_horizon_comparison"] = cross[3]
     for root, control, prefix, manifest, pre in zip(roots, CONTROLS, ("da", "four_auction"), manifests, preflights):
         shutil.copyfile(root / "independent_audit.json", out / f"{prefix}_audit.json")
         shutil.copyfile(root / "daily_comparison.png", out / f"{prefix}_comparison.png")
         files = ("manifest.json", "preflight.json", "independent_audit.json", "monthly_metrics.csv", "daily_metrics.csv",
                  *(f"arm_configs/{arm}.json" for arm in manifest["cases"]))
         config = read_json(root / "arm_configs" / f"{control}.json")
-        source[control] = {"source_run":root.name, "manifest":manifest, "preflight":pre,
+        raw = root.resolve()
+        source[control] = {"source_run":root.name, "raw_audit":str((raw.relative_to(REPO) if raw.is_relative_to(REPO) else raw) / "independent_audit.json"),
+                           "manifest":manifest, "preflight":pre,
                            "battery":config["battery"], "degradation":config["degradation"],
                            "report_sha256":{p:hashlib.sha256((root / p).read_bytes()).hexdigest() for p in files}}
     (out / "provenance.json").write_text(json.dumps(source, indent=2) + "\n")
-    summary(out, merged, audits, preflights[0], execution)
+    summary(out, merged, audits, preflights[0], execution, policy, cross[2] if cross else None)
 
 
 if __name__ == "__main__":
@@ -304,5 +504,6 @@ if __name__ == "__main__":
     parser.add_argument("all_auctions_root", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--initial-workers", type=int, help="Annotate and verify the recorded July worker-pool restart")
+    parser.add_argument("--compare-two-hour", type=Path, help="Portable two-hour/6,000-EFC reference for matched differences")
     args = parser.parse_args()
-    combine(args.da_root, args.all_auctions_root, args.output, args.initial_workers)
+    combine(args.da_root, args.all_auctions_root, args.output, args.initial_workers, args.compare_two_hour)
