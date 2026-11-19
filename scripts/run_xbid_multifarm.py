@@ -13,6 +13,7 @@ import multiprocessing
 import os
 from pathlib import Path
 import pickle
+import shutil
 import signal
 import subprocess
 import sys
@@ -120,6 +121,16 @@ def source_sha256():
     return digest.hexdigest()
 
 
+def verified_source_upgrade(previous, current):
+    """Recognize the reviewed launcher-only update for the original four-farm K25 run."""
+    approved = json.loads(Path(__file__).with_name("xbid_multifarm_source_upgrade.json").read_text())
+    original = hashlib.sha256(json.dumps(previous, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return (original == approved["original_identity_sha256"]
+            and previous["code_sha256"] == approved["original_code_sha256"]
+            and current["code_sha256"] == approved["updated_code_sha256"]
+            and current == dict(previous, code_sha256=current["code_sha256"]))
+
+
 def pinned_price_sources(config):
     """Bind the two live price databases to their producer receipts, including on resume."""
     data = Path(config["_project_root"])
@@ -194,8 +205,11 @@ def study(root, configs, days, workers, run=False, resume=False):
                 "configurations": {
         str(farm): _configuration_fingerprint(config) for farm, config in configs.items()}}
     previous = json.loads(path.read_text()) if path.is_file() else None
+    upgrade = (previous or {}).get("source_upgrade")
     if previous and previous["identity"] != identity:
-        raise ValueError("Study configuration, inputs location or trajectory code changed; choose a fresh output")
+        if not resume or not verified_source_upgrade(previous["identity"], identity):
+            raise ValueError("Study configuration, inputs location or trajectory code changed; choose a fresh output")
+        upgrade = {"original_code_sha256": previous["identity"]["code_sha256"], "updated_code_sha256": identity["code_sha256"]}
     if previous and previous["status"] != "preflight_complete" and not resume:
         raise ValueError("Use --resume for an existing study")
     if not previous and any(root.glob("farm_*/runs/*")):
@@ -204,12 +218,15 @@ def study(root, configs, days, workers, run=False, resume=False):
     order = ["da_only", "all_auctions"]
     for seed in seeds:
         order.extend((f"da_xbid_{seed}", f"all_auctions_xbid_{seed}"))
+    revision = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True,
+                              text=True).stdout.strip() if shutil.which("git") else None
     state = dict(status="preparing", identity=identity, workers=workers, farms=list(configs),
                  solver_threads=next(iter(configs.values()))["solver"]["threads"], cases=order, completed=[],
-                 start_date=days[0], end_date=days[-1], days=days, prepared_farms={},
-                 git_revision=subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True,
-                                             text=True, check=True).stdout.strip())
+                 start_date=days[0], end_date=days[-1], days=days, git_revision=revision or None,
+                 prepared_farms=dict((previous or {}).get("prepared_farms", {})))
     states, all_arms, receipts = {}, {}, {}
+    if upgrade:
+        state["source_upgrade"] = upgrade
     _atomic_json(path, state)
     pool = None
     try:
@@ -277,6 +294,8 @@ def study(root, configs, days, workers, run=False, resume=False):
             _atomic_json(path, state)
         pool.shutdown()
         pool = None
+        if pinned_price_sources(next(iter(configs.values()))) != identity["price_sources"]:
+            raise ValueError("Price source snapshots changed during execution")
         from scripts.report_xbid_multiperiod import report
         state["status"] = "reporting"
         _atomic_json(path, state)
@@ -319,8 +338,11 @@ def main(argv=None):
     settings = load_config(args.config)["continuous_optimization"]
     start = args.start or date.fromisoformat(str(settings["start_date"]))
     end = args.end or date.fromisoformat(str(settings["end_date"]))
-    configs = farm_configs(args.config, args.data_root, args.farms, start, end, args.threads_per_solve)
-    days = check_coverage(configs, start, end)
+    try:
+        configs = farm_configs(args.config, args.data_root, args.farms, start, end, args.threads_per_solve)
+        days = check_coverage(configs, start, end)
+    except (ValueError, FileNotFoundError, duckdb.Error) as error:
+        parser.exit(2, f"{error}\n")
     print(f"Verified date coverage: {start} through {end}, {len(days)} days, {len(configs)} farms, "
           f"{len(configs)*8} trajectories; {args.workers} workers, {args.threads_per_solve} solver threads each.", flush=True)
     if not (args.preflight or args.run):

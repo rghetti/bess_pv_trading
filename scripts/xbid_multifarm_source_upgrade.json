@@ -1,0 +1,9 @@
+{
+  "study": "Four farms, 2026-01-01 through 2026-08-17, all-day K25",
+  "original_revision": "d13d7c27e00aadff35fe41dfb8d09858f5453ed4",
+  "original_launcher_sha256": "5a557ebce0cfbb10ee9cf175e7ad42e05a1c77843f6657be2d83fc6f92a425dc",
+  "original_identity_sha256": "f7ffa450526b2560a352ea747ae3265b667c9204d04f7d3de3758f024b024dd1",
+  "original_code_sha256": "ab8c00c56011d99317c2334d796256ae4fb93eb4d2ab519d337537693361196e",
+  "updated_code_sha256": "df7e663cbdf1b24ca083df4338b2557019269030a1780a87ca7fcc907dc1d409",
+  "review": "Optional Git metadata, preservation of existing preflight pins, a second price checksum check after replay, CLI error handling and this resume verification. Farm, replay, solver and queue behavior are identical."
+}
