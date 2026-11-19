@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import groupby
 
 import numpy as np
 import pandas as pd
 
 from ..data import config_path
 from ..domain import AcceptedTrade, DeliveryGrid, SolverSettings
+from ..optimization.market_regime import configured_auction_product_groups
 from ..optimization.mpc import MpcInput, MpcSettings, solve_mpc
 from ..transaction_fees import account_trade_fees
+from .realtime_control import provisional_ida3_orders
 from .replay import execute_interval
 from .synthetic import write_json
 from .xbid_market import XbidMarket, quantize_mwh
@@ -18,8 +21,14 @@ from .xbid_market import XbidMarket, quantize_mwh
 
 REQUEST_COLUMNS = (
     "cutoff_utc", "interval_id", "delivery_start_utc", "binding_position_mwh",
-    "planned_grid_mwh", "planned_curtailment_mwh", "poi_headroom_mwh",
+    "provisional_ida3_mwh", "planning_position_mwh",
+    "provisional_ida3_source_cutoff_utc", "provisional_ida3_source_auction",
+    "planned_grid_mwh", "planned_curtailment_mwh", "poi_headroom_mwh", "binding_limited_desired_mwh",
     "recoverable_curtailment_mwh", "residual_mwh", "desired_mwh", "requested_mwh", "available_mwh", "filled_mwh",
+)
+PROVISIONAL_COLUMNS = (
+    "cutoff_utc", "interval_id", "delivery_start_utc", "provisional_ida3_mwh",
+    "provisional_ida3_source_cutoff_utc", "provisional_ida3_source_auction",
 )
 FILL_COLUMNS = (
     "cutoff_utc", "interval_id", "delivery_start_utc", "row_id", "signed_mwh",
@@ -55,10 +64,11 @@ class XbidControl:
         self.decisions = []
         self.requests = []
         self.fills = []
+        self.provisional_rows = []
 
     def checkpoint(self):
         return {"pool": self.pool.checkpoint(), "decisions": self.decisions,
-                "requests": self.requests, "fills": self.fills}
+                "requests": self.requests, "fills": self.fills, "provisional": self.provisional_rows}
 
     def restore(self, saved):
         """Rebuild binding XBID volumes from immutable executions on restart."""
@@ -66,6 +76,7 @@ class XbidControl:
         self.decisions = saved["decisions"]
         self.requests = saved["requests"]
         self.fills = saved["fills"]
+        self.provisional_rows = saved["provisional"]
         self.positions = {}
         for fill in self.fills:
             product = fill["interval_id"]
@@ -81,7 +92,11 @@ class XbidControl:
         stop = delivery_starts.searchsorted(cutoff + self.horizon, side="right")
         open_starts = self.pool.open_products(cutoff, delivery_starts[first:stop])
         decision = {"cutoff_utc": cutoff.isoformat(), "current_interval_id": full.interval_ids[index],
-                    "current_energy_mwh": replay.state.energy_mwh, "open_products": len(open_starts)}
+                    "current_energy_mwh": replay.state.energy_mwh, "open_products": len(open_starts),
+                    "provisional_ida3_products": 0, "provisional_ida3_signed_mwh": 0.0,
+                    "provisional_ida3_gross_mwh": 0.0, "provisional_ida3_source_cutoffs_utc": "",
+                    "tradable_provisional_ida3_products": 0, "tradable_provisional_ida3_gross_mwh": 0.0,
+                    "tradable_provisional_ida3_signed_mwh": 0.0}
         self.decisions.append(decision)
         if not len(open_starts):
             decision["status"] = "no_open_products"
@@ -105,9 +120,32 @@ class XbidControl:
         # Only the last observed state and this forecast were known at cutoff. The solver clock
         # is the start of its first modeled (future) quarter under the MPC state/grid contract.
         commitments = np.array([replay._position(key) for key in horizon.interval_ids])
+        forecasts = {}
+        for delivery_day, products in groupby(horizon.interval_ids, key=replay.day_for_product.__getitem__):
+            forecasts.update(provisional_ida3_orders(replay, delivery_day, products, cutoff,
+                                                     self.mpc_settings.provisional_ida3_mode))
+        provisional = np.zeros(len(commitments))
+        open_set = set(open_starts)
+        tradable = []
+        for t, (key, start) in enumerate(zip(horizon.interval_ids, horizon.starts)):
+            if key not in forecasts:
+                continue
+            quantity, source = forecasts[key]
+            provisional[t] = quantity
+            if start in open_set:
+                tradable.append(quantity)
+            self.provisional_rows.append(dict(cutoff_utc=cutoff.isoformat(), interval_id=key,
+                delivery_start_utc=start.isoformat(), provisional_ida3_mwh=quantity,
+                provisional_ida3_source_cutoff_utc=source, provisional_ida3_source_auction="IDA2"))
+        decision.update(provisional_ida3_products=len(forecasts),
+            provisional_ida3_signed_mwh=float(provisional.sum()), provisional_ida3_gross_mwh=float(abs(provisional).sum()),
+            provisional_ida3_source_cutoffs_utc=",".join(sorted({source for _, source in forecasts.values()})),
+            tradable_provisional_ida3_products=len(tradable), tradable_provisional_ida3_signed_mwh=sum(tradable),
+            tradable_provisional_ida3_gross_mwh=sum(map(abs, tradable)))
         inputs = MpcInput(horizon.starts[0], horizon, self.advisory_plant, projected, commitments,
             pv[None, 1:], ("deterministic",), np.ones(1), replay.aging, settings=self.mpc_settings,
-            import_fee_eur_per_mwh=replay.trading["grid_import_fee_eur_per_mwh"], forecast_provenance=provenance)
+            import_fee_eur_per_mwh=replay.trading["grid_import_fee_eur_per_mwh"], forecast_provenance=provenance,
+            provisional_ida3_mwh=provisional, information_cutoff=cutoff)
         result = solve_mpc(inputs, SolverSettings(**replay.config["solver"]))
         decision.update(status=result.status, has_plan=result.plan is not None,
             horizon_start_utc=pd.Timestamp(horizon.starts[0]).isoformat(),
@@ -127,9 +165,13 @@ class XbidControl:
             curtailment_mwh = max(0.0, (1 - plan.actions[t].pv_utilization_fraction) * pv[t + 1] * duration)
             headroom = max(0.0, replay.plant.poi_export_mw * duration - grid_mwh)
             recoverable = min(curtailment_mwh, headroom)
-            residual = grid_mwh - commitments[t]
+            residual = grid_mwh - inputs.planning_position_mwh[t]
             desired = residual + recoverable
-            requested = quantize_mwh(desired)
+            # A provisional auction could change or cancel. The confirmed position plus
+            # an immediate fill must independently respect both contractual POI bounds.
+            limited = np.clip(desired, -replay.plant.poi_import_mw * duration - commitments[t],
+                              replay.plant.poi_export_mw * duration - commitments[t])
+            requested = quantize_mwh(limited)
             product = horizon.interval_ids[t]
             side = "sell" if requested > 0 else "buy"
             available = self.pool.available_mwh(cutoff, start, side) if requested else 0.0
@@ -138,9 +180,44 @@ class XbidControl:
                 self._book(cutoff, start, product, fill)
             self.requests.append(dict(cutoff_utc=cutoff.isoformat(), interval_id=product,
                 delivery_start_utc=start.isoformat(), binding_position_mwh=float(commitments[t]),
+                provisional_ida3_mwh=float(provisional[t]), planning_position_mwh=float(inputs.planning_position_mwh[t]),
+                provisional_ida3_source_cutoff_utc=forecasts[product][1] if product in forecasts else None,
+                provisional_ida3_source_auction="IDA2" if product in forecasts else None,
                 planned_grid_mwh=grid_mwh, planned_curtailment_mwh=curtailment_mwh, poi_headroom_mwh=headroom,
+                binding_limited_desired_mwh=limited,
                 recoverable_curtailment_mwh=recoverable, residual_mwh=residual, desired_mwh=desired, requested_mwh=requested,
                 available_mwh=available, filled_mwh=sum(fill["signed_mwh"] for fill in matched)))
+
+    def limit_retained_auction_orders(self, inputs, auction, quantities):
+        """Preserve a fallback plan within the POI room left after intervening XBID fills."""
+        if not self.positions:
+            return {}
+        duration = inputs.grid.delta_hours
+        products = inputs.grid.interval_ids
+        groups = configured_auction_product_groups(inputs.grid, auction,
+            inputs.native_interval_minutes_by_auction.get(auction), inputs.market_timezone)
+        grouped = {t for group in groups for t in group}
+        groups = (*groups, *((t,) for t in range(len(products)) if t not in grouped))
+        adjusted = {}
+        for group in groups:
+            # Preserve the native order shape by reducing every represented quarter together.
+            factor = 1.0
+            for t in group:
+                key = products[t]
+                quantity = quantities.get(key, 0.0)
+                if not quantity or not self.positions.get(key, 0.0):
+                    continue
+                binding = self.replay._position(key)
+                room = (inputs.plant.poi_export_mw * duration[t] - binding if quantity > 0 else
+                        inputs.plant.poi_import_mw * duration[t] + binding)
+                if abs(quantity) > room + inputs.position_validation_tolerance_mwh:
+                    factor = min(factor, max(room, 0.0) / abs(quantity))
+            if factor < 1.0:
+                for t in group:
+                    key = products[t]
+                    if key in quantities:
+                        adjusted[key] = quantities[key] * factor
+        return adjusted
 
     def _book(self, cutoff, start, product, fill):
         """An immediate fill fixes the signed position, price and fee at the same event."""
@@ -162,6 +239,8 @@ class XbidControl:
 
     def save(self, destination):
         pd.DataFrame(self.requests, columns=REQUEST_COLUMNS).to_csv(destination / "csv/xbid_requests.csv", index=False)
+        pd.DataFrame(self.provisional_rows, columns=PROVISIONAL_COLUMNS).to_csv(
+            destination / "csv/xbid_provisional_ida3.csv", index=False)
         # Preserve additional counterparty-row evidence returned by the pool.
         fills = pd.DataFrame(self.fills) if self.fills else pd.DataFrame(columns=FILL_COLUMNS)
         fills.to_csv(destination / "csv/xbid_fills.csv", index=False)

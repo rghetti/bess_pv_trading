@@ -182,7 +182,7 @@ class ContinuousReplay:
         self.identity = {"policy_version": CONTINUOUS_POLICY_VERSION + ("-mpc-v2-provisional-ida3" if self.realtime else ""), "strategy": strategy,
             "config_fingerprint": self.config_fingerprint, "input_fingerprint": prepared["input_fingerprint"]}
         if self.xbid is not None:
-            self.identity["policy_version"] += "-xbid-advisory-v1"
+            self.identity["policy_version"] += "-xbid-advisory-v2-provisional-ida3"
             self.identity["xbid_fingerprint"] = self.xbid.pool.fingerprint
         # Existing modes retain their checkpoint identity; health adds new state
         # and therefore cannot resume a legacy replay under its old policy.
@@ -933,6 +933,11 @@ class ContinuousReplay:
             if any(product not in by_product or column not in by_product[product] for product in products):
                 raise RuntimeError("Continuous fallback has no complete target-day prior order plan")
             quantities = {product: 0.0 if self.current_only else float(by_product[product][column]) for product in products}
+            if self.xbid is not None:
+                adjustments = self.xbid.limit_retained_auction_orders(inputs, auction, quantities)
+                diagnostic["xbid_poi_limited_retained_orders"] = {
+                    key: {"retained_mwh": quantities[key], "submitted_mwh": value} for key, value in adjustments.items()}
+                quantities.update(adjustments)
             self._commit_quantities(day, auction, cutoff, quantities)
             first = pd.Timestamp(inputs.grid.starts[0])
             snapshot = []

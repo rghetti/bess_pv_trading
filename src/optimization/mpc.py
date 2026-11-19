@@ -292,6 +292,8 @@ class MpcInput:
     # These percentages refer to forecast available capacity at the horizon end.
     hard_terminal_target_soc_percent: float | None = None
     hard_terminal_minimum_soc_percent: float | None = None
+    # A future-only adviser starts at a projected state but observes the earlier trading cutoff.
+    information_cutoff: pd.Timestamp | None = None
     planning_position_mwh: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -305,6 +307,9 @@ class MpcInput:
         if self.policy not in MPC_POLICIES or cutoff.tzinfo is None or cutoff != self.state.timestamp:
             raise ValueError("MPC requires an aware interval-start cutoff and a supported policy")
         object.__setattr__(self, "cutoff", cutoff.tz_convert("UTC"))
+        known_at = cutoff if self.information_cutoff is None else pd.Timestamp(self.information_cutoff)
+        if known_at.tzinfo is None or pd.isna(known_at) or known_at > cutoff:
+            raise ValueError("MPC information cutoff must be aware and at or before its first modeled state")
         if self.state.timestamp != self.grid.starts[0] or not np.allclose(self.grid.delta_hours, 0.25):
             raise ValueError("MPC state/grid must start at the decision and use quarter-hours")
         # Freeze caller-owned arrays: neither a ledger nor a cached forecast may mutate a solve.
@@ -320,7 +325,7 @@ class MpcInput:
                        else np.array(self.provisional_ida3_mwh, dtype=float, copy=True))
         if provisional.shape != (length,) or not np.isfinite(provisional).all():
             raise ValueError("Invalid MPC provisional_ida3_mwh shape or values")
-        if provisional[0] != 0 or (self.settings.provisional_ida3_mode == "submitted_only" and np.any(provisional)):
+        if (known_at == cutoff and provisional[0] != 0) or (self.settings.provisional_ida3_mode == "submitted_only" and np.any(provisional)):
             raise ValueError("Provisional IDA3 cannot change current or submitted-only commitments")
         provisional.setflags(write=False)
         planned = self.committed_mwh + provisional
@@ -407,7 +412,7 @@ class MpcInput:
             if (name == "pv_forecast_model_available_at_utc"
                     and self.forecast_provenance.get("pv_forecast_model_retrospective") is True):
                 continue
-            if name.endswith(("available_at_utc", "vintage_utc")) and value is not None and pd.Timestamp(value) > cutoff:
+            if name.endswith(("available_at_utc", "vintage_utc")) and value is not None and pd.Timestamp(value) > known_at:
                 raise ValueError(f"MPC forecast {name} is after the cutoff")
         # Weighted shared-first recourse uses the same expected first-step term;
         # oracle, forecast-price and other recourse variants remain separate studies.

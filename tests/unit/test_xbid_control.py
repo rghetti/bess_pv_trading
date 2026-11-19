@@ -113,3 +113,67 @@ def test_midnight_future_correction_keeps_current_state_and_projects_causally(mo
     restored.restore(replay.xbid.checkpoint())
     assert restored.positions == replay.xbid.positions
     assert restored.pool.used == pytest.approx(.075)
+
+
+def test_two_delivery_books_use_only_known_ida2_orders_and_bound_the_confirmed_sale(monkeypatch):
+    replay = make_replay()
+    at = replay.starts[0]
+    source = at - timedelta(hours=2)
+    replay.config["gme_oracle_experiment"] = {"participating_auctions": ["DA", "IDA1", "IDA2", "IDA3"]}
+    replay.plan_snapshots = {}
+    target = replay.grid.interval_ids[8]
+    first = replay.grid.interval_ids[1]
+    # Two artificial calendars deliberately overlap the test window and include the
+    # first future quarter. The different delivery days have independent IDA2 books.
+    for day, daily in replay.daily.items():
+        keys = daily["grid"].interval_ids
+        daily["schedule"] = [SimpleNamespace(auction="IDA3", available=True, submission_at=at + timedelta(hours=3),
+                                 eligible_intervals=tuple(range(len(keys))))]
+        replay.submitted[day]["IDA2"] = {}
+        replay.plan_snapshots[day] = {"IDA2": [dict(interval_id=key, optimizer_cutoff_utc=source.isoformat(),
+            planned_trade_IDA3_mwh=-0.15 if key == target else 0.1 if key == first else 0.0) for key in keys]}
+    replay._forecast = lambda cutoff, starts, role, causal: (np.full(len(starts), 2.0),
+                                {"pv_forecast_available_at_utc": cutoff.isoformat()})
+    observed = []
+    def solve(inputs, solver):
+        observed.append(inputs)
+        plan = SimpleNamespace(grid_mw=np.full((1, 8), 2.0),
+                               actions=[SimpleNamespace(pv_utilization_fraction=1.0)] * 8)
+        return SimpleNamespace(plan=plan, status="optimal", diagnostics={})
+    monkeypatch.setattr("bess_pv_trading.simulation.xbid_control.solve_mpc", solve)
+    replay.xbid.correct(0, at)
+    model, = observed
+    assert model.provisional_ida3_mwh[0] == pytest.approx(.1)
+    assert model.information_cutoff == at
+    assert model.committed_mwh[-1] == pytest.approx(.2)
+    assert model.planning_position_mwh[-1] == pytest.approx(.05)
+    order = replay.xbid.requests[-1]
+    assert order["residual_mwh"] == pytest.approx(.45)
+    assert order["binding_limited_desired_mwh"] == pytest.approx(.30)
+    assert order["requested_mwh"] == pytest.approx(.30)
+    assert order["provisional_ida3_source_cutoff_utc"] == source.isoformat()
+    assert replay.xbid.decisions[-1]["provisional_ida3_products"] == 8
+    assert replay.xbid.decisions[-1]["provisional_ida3_gross_mwh"] == pytest.approx(.25)
+    assert len(replay.xbid.provisional_rows) == 8
+    assert replay.xbid.decisions[-1]["tradable_provisional_ida3_gross_mwh"] == pytest.approx(.15)
+    assert replay.pending[replay.grid.interval_ids[0]]["target"] == pytest.approx(.8)
+
+    # Once submitted (even unpublished), actual auction MWh replace the old forecast.
+    day = replay.day_for_product[target]
+    replay.submitted[day]["IDA3"] = {target: .04}
+    replay.xbid.correct(0, at)
+    assert observed[-1].provisional_ida3_mwh[-1] == 0
+    assert observed[-1].committed_mwh[-1] == pytest.approx(.2 + .075 + .04)
+    assert replay.xbid.requests[-1]["provisional_ida3_source_cutoff_utc"] is None
+
+
+def test_retained_hourly_order_respects_xbid_fill_in_one_quarter():
+    replay = make_replay()
+    keys = replay.grid.interval_ids[:4]
+    replay.xbid.positions[keys[1]] = .21
+    inputs = SimpleNamespace(grid=replay.grid, native_interval_minutes_by_auction={"IDA1": 60},
+                             market_timezone="Europe/Rome", plant=replay.plant, position_validation_tolerance_mwh=1e-6)
+    adjusted = replay.xbid.limit_retained_auction_orders(inputs, "IDA1", dict.fromkeys(keys, .20))
+    assert set(adjusted) == set(keys)
+    for quantity in adjusted.values():
+        assert quantity == pytest.approx(.09)

@@ -18,6 +18,35 @@ from .battery_health import forecast_health_record, relative_terminal_soc
 from .validation_diagnostics import mpc_validation_record
 
 
+def provisional_ida3_orders(replay, day, products, cutoff, mode):
+    """Read signed IDA3 forecasts from the known IDA2 snapshot for one delivery day."""
+    submitted = replay.submitted[day]
+    if mode == "submitted_only" or "IDA2" not in submitted or "IDA3" in submitted:
+        return {}
+    participating = replay.config.get("gme_oracle_experiment", {}).get("participating_auctions")
+    if participating is not None and "IDA3" not in participating:
+        return {}
+    daily = replay.daily[day]
+    ida3 = next((event for event in daily["schedule"] if event.auction == "IDA3"), None)
+    snapshot = replay.plan_snapshots[day].get("IDA2")
+    if ida3 is None or not ida3.available or not snapshot or cutoff >= pd.Timestamp(ida3.submission_at):
+        return {}
+    eligible = {daily["grid"].interval_ids[t] for t in ida3.eligible_intervals}
+    rows = {row["interval_id"]: row for row in snapshot}
+    orders = {}
+    for product in products:
+        if product not in eligible:
+            continue
+        row = rows.get(product, {})
+        if "planned_trade_IDA3_mwh" not in row:
+            raise ValueError("IDA2 snapshot lacks the eligible provisional IDA3 order")
+        source_cutoff = pd.Timestamp(row["optimizer_cutoff_utc"])
+        if source_cutoff.tzinfo is None or source_cutoff > cutoff:
+            raise ValueError("Provisional IDA3 plan is unavailable at the MPC cutoff")
+        orders[product] = (float(row["planned_trade_IDA3_mwh"]), source_cutoff.tz_convert("UTC").isoformat())
+    return orders
+
+
 class RealtimeControl:
     """Retain issued actions and common plans without owning any market ledger."""
 
@@ -49,42 +78,15 @@ class RealtimeControl:
 
     def planning_commitments(self, day, grid, cutoff):
         """Supplement binding positions with the eligible IDA2 forecast of IDA3 orders."""
-        replay = self.replay
-        submitted = np.array([replay._position(key) for key in grid.interval_ids])
-        provisional = np.zeros(len(grid.interval_ids))
-        evidence = {"mode": self.settings.provisional_ida3_mode,
-                    "provisional_ida3_active": False, "provisional_orders_are_binding": False}
-        # The order forecast stops immediately when IDA3 becomes binding, even
-        # when publication has not happened. Other auction plans never enter here.
-        if self.settings.provisional_ida3_mode == "submitted_only" or "IDA3" in replay.submitted[day]:
-            return submitted, provisional, evidence
-        participating = replay.config.get("gme_oracle_experiment", {}).get("participating_auctions")
-        if participating is None:
-            participating = ["DA", "IDA1", "IDA2", "IDA3"]
-        ida3 = next((event for event in replay.daily[day]["schedule"] if event.auction == "IDA3"), None)
-        snapshot = replay.plan_snapshots[day].get("IDA2")
-        if ("IDA3" not in participating or "IDA2" not in replay.submitted[day]
-                or ida3 is None or not ida3.available or not snapshot
-                or pd.Timestamp(cutoff) >= pd.Timestamp(ida3.submission_at)):
-            return submitted, provisional, evidence
-        eligible = {replay.daily[day]["grid"].interval_ids[t] for t in ida3.eligible_intervals}
-        rows = {row["interval_id"]: row for row in snapshot}
-        source_cutoffs = []
-        # Only IDA3-eligible delivery products receive the forecast signed trade.
-        for t, product in enumerate(grid.interval_ids):
-            if product not in eligible:
-                continue
-            row = rows.get(product, {})
-            if "planned_trade_IDA3_mwh" not in row:
-                raise ValueError("IDA2 snapshot lacks the eligible provisional IDA3 order")
-            source_cutoff = pd.Timestamp(row["optimizer_cutoff_utc"])
-            if source_cutoff > pd.Timestamp(cutoff):
-                raise ValueError("Provisional IDA3 plan is unavailable at the MPC cutoff")
-            provisional[t] = float(row["planned_trade_IDA3_mwh"])
-            source_cutoffs.append(source_cutoff)
-        evidence.update(provisional_ida3_active=bool(source_cutoffs), source_auction="IDA2",
-            source_cutoff_utc=max(source_cutoffs).isoformat() if source_cutoffs else None,
-            provisional_ida3_total_mwh=float(provisional.sum()))
+        submitted = np.array([self.replay._position(key) for key in grid.interval_ids])
+        mode = self.settings.provisional_ida3_mode
+        forecasts = provisional_ida3_orders(self.replay, day, grid.interval_ids, cutoff, mode)
+        provisional = np.array([forecasts[key][0] if key in forecasts else 0.0 for key in grid.interval_ids])
+        evidence = {"mode": mode, "provisional_ida3_active": bool(forecasts),
+                    "provisional_orders_are_binding": False}
+        if forecasts:
+            evidence.update(source_auction="IDA2", source_cutoff_utc=max(v[1] for v in forecasts.values()),
+                            provisional_ida3_total_mwh=float(provisional.sum()))
         return submitted, provisional, evidence
 
     def issue(self, index, cutoff):
