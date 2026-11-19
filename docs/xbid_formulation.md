@@ -10,6 +10,12 @@ The current specification limits both battery planning and trade selection to pr
 
 Auction planning uses the cached gate-specific **Chronos-2** price forecasts. The trading adviser uses forecast PV from farm 910's selected `four_cycle_tcn_core_029` neural model. Its weather issue must have been available by the decision time. The neural artifact was selected after July, so the model selection itself is retrospective. Physical delivery uses the curated PV series. Auction and imbalance settlement use historical prices, and each XBID fill uses the price of its sampled historical counterparty. [Study configuration](../configs/research/xbid_farm910_july.yaml) · [Archived input receipt](results/xbid_farm910_july_2026/preflight.json)
 
+## July results under the two-hour policy
+
+With the revised wear charge and adviser, adding XBID to DA raised median July operating profit by **€1,612.39** and reduced absolute imbalance by **32.23 MWh (21.43%)**. Adding XBID to all four auctions lowered median profit by **€368.93** and reduced absolute imbalance by **2.63 MWh (2.17%)**. All three seeds gave the same direction of profit change in each comparison. [Revised July benchmark and all eight trajectories](results/xbid_farm910_july_2026_two_hour_6000efc/summary.md)
+
+For the four-auction seed with median profit, XBID improved imbalance settlement by €2,910.76 and reduced wear by €894.65. Net XBID purchases cost €2,428.67, and reoptimized auctions earned €1,745.66 less. All four-auction trajectories ended with the same 2.00 MWh in the battery. [Matched cash and energy differences](results/xbid_farm910_july_2026_two_hour_6000efc/paired_monthly_deltas.csv)
+
 ## Archived July results across auction strategies
 
 All eight trajectories use the same 1,597.75 MWh of realized PV. Four auctions means DA, IDA1, IDA2 and IDA3. [DA monthly ledger](results/xbid_farm910_july_2026/monthly_metrics.csv) · [Four-auction monthly ledger](results/xbid_farm910_july_2026_four_auctions/monthly_metrics.csv)
@@ -244,8 +250,8 @@ Here $p_j^{\rm imb}$ is the realized single imbalance price. The first term is a
 
 Each XBID arm writes `csv/xbid_decisions.csv` with observed and projected SOC, forecast vintage and availability, solver outcome and counts of provisional orders in the advisory and tradable horizons. For the revised policy it also records the number of modeled quarters, the exact inventory-target boundary, its forecast SOC and its planning cost. `csv/xbid_provisional_ida3.csv` gives product-level IDA2 source cutoffs and signed quantities. `csv/xbid_requests.csv` records the binding position, provisional order, forecast grid MWh, recoverable curtailment, signed intent, rounded request, available proxy volume and fill. `csv/xbid_fills.csv` links each simulated trade to its archive leg, original event time, side, price, quantity, occurrence, mirror group and fee. [Controller output definitions](../src/simulation/xbid_control.py)
 
-To run both revised July comparisons, set `DATA_ROOT` to the project data directory. The matched launcher prepares the common inputs once, runs eight distinct trajectories and verifies a copy of the integrated all-auction control for the second report. All arms use the revised wear charge. The command uses four workers and two solver threads per worker. Omitting `--run` performs the input checks alone. Revision `d3a88848` contains the archived policy.
+To run both revised July comparisons, set `DATA_ROOT` to the project data directory. The matched launcher prepares the common inputs once, runs eight distinct trajectories and verifies a copy of the integrated all-auction control for the second report. All arms use the revised wear charge. The command allows up to eight workers and two solver threads per worker. Omitting `--run` performs the input checks alone. Revision `d3a88848` contains the archived policy.
 
 ```bash
-python scripts/run_xbid_participation.py --data-root "$DATA_ROOT" --comparison matched --workers 4 --run
+python scripts/run_xbid_participation.py --data-root "$DATA_ROOT" --comparison matched --workers 8 --run
 ```

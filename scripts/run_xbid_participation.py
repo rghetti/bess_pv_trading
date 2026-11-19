@@ -265,7 +265,8 @@ def main():
     parser.add_argument("--config", type=Path, default=ROOT / "configs/research/xbid_farm910_july.yaml")
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--workers", type=int, choices=[1, 2, 3, 4], default=2)
+    parser.add_argument("--workers", type=int, choices=range(1, 9), default=2,
+                        help="Maximum number of concurrent trajectories across both comparisons")
     parser.add_argument("--comparison", choices=["da", "four-auctions", "matched"], default="da",
                         help="Use matched to run both participation comparisons with a shared control and worker pool")
     parser.add_argument("--run", action="store_true")
