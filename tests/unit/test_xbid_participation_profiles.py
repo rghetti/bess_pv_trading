@@ -46,3 +46,72 @@ def test_all_july_profiles_amortize_the_stationary_pack_over_6000_full_internal_
         assert aging.mode == "constant_throughput"
         assert aging.replacement_cost_eur == pytest.approx(pack_eur)
         assert aging.cost_eur_per_mwh_throughput == pytest.approx(expected_rate)
+
+
+def test_matched_one_bounded_queue_shared_inputs_and_verified_control(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+    import json
+    from scripts import run_xbid_participation as runner
+    from scripts import report_xbid_participation as reporting
+
+    root = tmp_path / "july"
+    secondary = root.with_name("july_four_auctions_xbid")
+    config = {"solver": {"threads": 2}, "xbid": {"seeds": [43, 44, 45]}, "gme_oracle_experiment": {}}
+    root.mkdir()
+    (root / "prepared.pkl").write_bytes(b"pinned fixture")
+    prepared = {"days": ["2026-07-01"], "input_fingerprint": "observed",
+                "xbid_fingerprint": "market", "prepared_sha256": runner.file_sha256(root / "prepared.pkl")}
+    runner._atomic_json(root / "preflight.json", prepared)
+    for name in ("input_provenance", "study_config"):
+        runner._atomic_json(root / "json" / (name + ".json"), config)
+    monkeypatch.setattr(runner, "preflight", lambda source, _: prepared)
+    launched, audited = [], []
+
+    class Pool:
+        def __init__(self, *, max_workers, mp_context, initializer, initargs):
+            assert max_workers == 4 and initargs == (root / "prepared.pkl",)
+            self._processes = {}
+        def submit(self, action, *args):
+            future = Future()
+            future.set_result(action(*args))
+            return future
+        def shutdown(self):
+            self._processes = None
+
+    def simulate(folder, name, arm, resume):
+        destination = folder / "runs" / name
+        if resume and (destination / "json/manifest.json").exists():
+            return name
+        launched.append(name)
+        identity = {"config_fingerprint": runner._configuration_fingerprint(arm), "input_fingerprint": "observed"}
+        runner._atomic_json(destination / "json/replay_identity.json", identity)
+        runner._atomic_json(destination / "json/manifest.json", dict(identity, status="complete"))
+        return name
+
+    def audit(folder):
+        audited.append(folder)
+        if folder == secondary:
+            assert json.loads((root / "manifest.json").read_text())["status"] == "complete"
+            receipt = reporting.verify_reused_control(folder, "all_auctions")
+            assert receipt["verified_file_count"] == 2
+
+    monkeypatch.setattr(runner, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(runner, "run_arm", simulate)
+    monkeypatch.setattr(reporting, "report", audit)
+    runner.study(root, config, True, False, 4, "matched")
+    assert len(launched) == len(set(launched)) == 8
+    assert launched.count("all_auctions") == 1
+    assert audited == [root, secondary]
+    runner.study(root, config, True, True, 4, "matched")
+    assert len(launched) == 8 and audited == [root, secondary] * 2
+    source, copied = [json.loads((directory / "manifest.json").read_text()) for directory in (root, secondary)]
+    assert source["identity"] == copied["identity"]
+    assert set(source["completed"]) == set(source["cases"]) and len(source["cases"]) == 5
+    assert set(copied["completed"]) == set(copied["cases"]) and len(copied["cases"]) == 4
+
+    # A resumed run never silently overwrites mismatching shared-control evidence.
+    (secondary / "runs/all_auctions/json/replay_identity.json").write_text("{}")
+    with pytest.raises(ValueError, match="copied control differs"):
+        runner.study(root, config, True, True, 4, "matched")
+    assert json.loads((root / "manifest.json").read_text())["status"] == "complete"
+    assert json.loads((secondary / "manifest.json").read_text())["status"] == "failed"

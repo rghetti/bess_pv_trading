@@ -256,7 +256,7 @@ def check_ida3_evidence(plans, auctions, decisions, requests, recorded, horizon_
         if "provisional_ida3_source_cutoffs_utc" in ds:
             recorded_cutoffs = ds.provisional_ida3_source_cutoffs_utc.fillna("")
             source_cutoffs = theory.groupby(level="cutoff_utc").provisional_ida3_source_cutoff_utc.agg(
-                lambda stamps: ",".join(t.isoformat() for t in sorted(set(stamps))))
+                lambda stamps: ",".join(t.isoformat() for t in sorted(set(stamps)))).astype("string")
             check(recorded_cutoffs.eq(source_cutoffs.reindex(ds.index, fill_value="")),
                   "Decision used the wrong provisional source gate time")
     cuts = value.index.get_level_values("cutoff_utc").to_series(index=value.index)

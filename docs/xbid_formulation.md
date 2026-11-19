@@ -244,8 +244,8 @@ Here $p_j^{\rm imb}$ is the realized single imbalance price. The first term is a
 
 Each XBID arm writes `csv/xbid_decisions.csv` with observed and projected SOC, forecast vintage and availability, solver outcome and counts of provisional orders in the advisory and tradable horizons. For the revised policy it also records the number of modeled quarters, the exact inventory-target boundary, its forecast SOC and its planning cost. `csv/xbid_provisional_ida3.csv` gives product-level IDA2 source cutoffs and signed quantities. `csv/xbid_requests.csv` records the binding position, provisional order, forecast grid MWh, recoverable curtailment, signed intent, rounded request, available proxy volume and fill. `csv/xbid_fills.csv` links each simulated trade to its archive leg, original event time, side, price, quantity, occurrence, mirror group and fee. [Controller output definitions](../src/simulation/xbid_control.py)
 
-To run the revised four-auction comparison, set `DATA_ROOT` to the project data directory. Its run ID distinguishes the two-hour, 6,000-cycle configuration from the archived July results. All arms, including the matched control, use the revised wear charge. Use revision `d3a88848` to reproduce the archived policy. The launcher defaults to two workers and two solver threads per worker. Omitting `--run` performs the input checks alone.
+To run both revised July comparisons, set `DATA_ROOT` to the project data directory. The matched launcher prepares the common inputs once, runs eight distinct trajectories and verifies a copy of the integrated all-auction control for the second report. All arms use the revised wear charge. The command uses four workers and two solver threads per worker. Omitting `--run` performs the input checks alone. Revision `d3a88848` contains the archived policy.
 
 ```bash
-python scripts/run_xbid_participation.py --data-root "$DATA_ROOT" --comparison four-auctions --run
+python scripts/run_xbid_participation.py --data-root "$DATA_ROOT" --comparison matched --workers 4 --run
 ```

@@ -336,6 +336,30 @@ def test_binding_uses_submitted_auction_at_cutoff_and_planning_adds_only_eligibl
         report.check_requests(request,pd.DataFrame(),decisions,dispatch,auction,config,overlay)
 
 
+def test_solved_short_horizon_accepts_an_empty_provisional_ida3_source():
+    delivery = "2026-07-14T10:00:00Z"
+    ida2 = "2026-07-13T19:45:00Z"
+    ida3 = "2026-07-14T07:45:00Z"
+    cutoff = "2026-07-14T07:30:00Z"
+    plans = pd.DataFrame([dict(auction="IDA2", interval_id=delivery, optimizer_cutoff_utc=ida2,
+                               planned_trade_IDA3_mwh=.25)])
+    auctions = pd.DataFrame([dict(interval_id=delivery, auction=venue, submission_time=time)
+                             for venue, time in (("IDA2", ida2), ("IDA3", ida3))])
+    decisions = pd.DataFrame([dict(cutoff_utc=cutoff, has_plan=True,
+        horizon_start_utc="2026-07-14T07:45:00Z", horizon_end_utc="2026-07-14T09:45:00Z",
+        provisional_ida3_products=0, provisional_ida3_source_cutoffs_utc=None,
+        provisional_ida3_signed_mwh=0., provisional_ida3_gross_mwh=0., tradable_provisional_ida3_products=0,
+        tradable_provisional_ida3_signed_mwh=0., tradable_provisional_ida3_gross_mwh=0.)])
+    marks = pd.DataFrame(columns=[*report.KEY, "delivery_start_utc", "provisional_ida3_mwh",
+                                  "provisional_ida3_source_auction", "provisional_ida3_source_cutoff_utc"])
+    requests = pd.DataFrame(columns=report.KEY)
+    _, metrics = report.check_ida3_evidence(plans, auctions, decisions, requests, marks)
+    assert metrics["eligible_decision_product_pairs"] == 0
+    decisions.loc[0, "provisional_ida3_source_cutoffs_utc"] = ida2
+    with pytest.raises(ValueError, match="wrong provisional source"):
+        report.check_ida3_evidence(plans, auctions, decisions, requests, marks)
+
+
 def test_short_horizon_inventory_audit_reconstructs_internal_boundary_from_local_calendar():
     import numpy as np
 
