@@ -63,3 +63,167 @@ def test_fill_audit_accepts_exact_splits_but_rejects_reuse_mirrors_and_late_prin
         invalid[1].update(change)
         with pytest.raises(ValueError,match=pattern):
             report.check_source_fills(pd.DataFrame(invalid),db)
+
+
+def test_full_report_checks_pinned_auctions_and_interval_cash(tmp_path):
+    import json
+    import hashlib
+    import numpy as np
+
+    times = pd.date_range("2026-07-01", periods=96, freq="15min", tz="Europe/Rome").tz_convert("UTC")
+    ids = [i.isoformat() for i in times]
+    side = pd.Series(0., index=range(96))
+    dispatch = pd.DataFrame({"start":ids,"interval_id":ids,"end":times+pd.Timedelta(minutes=15),
+        "delivery_day":"2026-07-01","duration_hours":.25,"energy_start_mwh":2.5,"energy_end_mwh":2.5,
+        "charge_mw":side,"discharge_mw":side,"curtailment_mw":side,"pv_ac_mw":1.,"pv_injection_mw":1.,
+        "grid_mw":1.,"throughput_mwh":side,"degradation_eur":side,"net_position_mwh":.25,
+        "grid_target_mw":1.,"auction_revenue_eur":25.,"net_profit_eur":25.,
+        "transaction_fee_eur":side,"imbalance_mwh":side,"imbalance_price_eur_mwh":42.,
+        "imbalance_cashflow_eur":side,"imbalance_penalty_eur":side,"import_fee_eur":side})
+    prices = {"DA":"day_ahead_prices","IDA1":"ida1_prices","IDA2":"ida2_prices","IDA3":"ida3_prices"}
+    quotes = []
+    for dataset in [*prices.values(),"imbalance_prices"]:
+        for t in (times[48:] if dataset=="ida3_prices" else times):
+            quotes.append({"dataset":dataset,"zone":"NORD","unit":"EUR/MWh","product_start":t,
+                           "provider":"terna" if dataset=="imbalance_prices" else "gme",
+                           "value":42. if dataset=="imbalance_prices" else 100.})
+    quotes = pd.DataFrame(quotes)
+    db = tmp_path / "market.duckdb"
+    with duckdb.connect(str(db)) as conn:
+        conn.register("p", quotes)
+        conn.execute("create table current_api_records as select * from p")
+    (tmp_path/"arm_configs").mkdir()
+    (tmp_path/"preflight.json").write_text(json.dumps({"xbid_market":{"records_sha256":"test"}}))
+    issues = {"DA":"2026-06-30T09:45:00Z","IDA1":"2026-06-30T12:45:00Z",
+              "IDA2":"2026-06-30T19:45:00Z","IDA3":"2026-07-01T07:45:00Z"}
+    curve_rows = []
+    for gate in prices:
+        for target in prices:
+            if list(prices).index(target) >= list(prices).index(gate):
+                curve_rows.append(dict(delivery_day=pd.Timestamp("2026-07-01").date(),decision_gate=gate,
+                    target_auction=target,decision_at_utc=pd.Timestamp(issues[gate]),
+                    request_sha256=f"request-{gate}-{target}",run_identity="fixture"))
+    curves = pd.DataFrame(curve_rows)
+    chronos = tmp_path/"forecast.duckdb"
+    with duckdb.connect(str(chronos)) as conn:
+        conn.register("f",curves)
+        conn.execute("create table forecasts as select * from f")
+        conn.execute("create table metadata(document json)")
+        conn.execute("insert into metadata values (?)",[json.dumps({"status":"complete","model":"chronos2","labels_included":False})])
+    sha = hashlib.sha256(chronos.read_bytes()).hexdigest()
+    chronos.with_suffix(".manifest.json").write_text(json.dumps({"sha256":sha}))
+    (tmp_path/"json").mkdir()
+    (tmp_path/"json/input_provenance.json").write_text(json.dumps({"energy_price_forecasts":
+        {"kind":"chronos2_gate_database","forecast_is_oracle":False,"point":"median_0.5","sha256":sha}}))
+    for arm in report.ARMS:
+        dst = tmp_path/"runs"/arm
+        csv = dst/"csv"
+        csv.mkdir(parents=True)
+        (dst/"json").mkdir()
+        (dst/"json"/"manifest.json").write_text('{"status":"complete"}')
+        config = {"_project_root":str(tmp_path), "battery":{"capacity_mwh":5.,"max_power_mw":2.5,
+            "combined_charge_efficiency":.95,"combined_discharge_efficiency":.95,
+            "soc_min_percent":7,"soc_max_percent":93,"self_discharge_per_hour":0},
+            "plant":{"poi_export_mw":6.,"poi_import_mw":6.}, "state":{"initial_soc_percent":50},
+            "continuous_optimization":{"start_date":"2026-07-01","end_date":"2026-07-01"},
+            "execution":{}, "degradation":{"model":"throughput","cost_eur_per_mwh_throughput":1.},
+            "gme_oracle_experiment":{"price_database":str(db),"participating_auctions":list(prices) if arm=="all_auctions" else ["DA"],
+                                   "auction_datasets":{k:{"dataset":v} for k,v in prices.items()}},
+            "settlement":{"database_path":str(db)}, "trading":{"grid_import_fee_eur_per_mwh":0},
+            "energy_price_forecast":{"chronos_database":str(chronos)}}
+        df = dispatch.copy()
+        aq = []
+        participating = config["gme_oracle_experiment"]["participating_auctions"]
+        attempts = []
+        for venue in participating:
+            market_data = {}
+            for target in participating:
+                if list(prices).index(target) < list(prices).index(venue):
+                    market_data[target] = {"source":"published_actual_clearing_price"}
+                else:
+                    market_data[target] = dict(source="chronos2_gate_database",decision_gate=venue,
+                        forecast_decision_at_utc=issues[venue],database_sha256=sha,run_identity="fixture",
+                        request_sha256=f"request-{venue}-{target}")
+            attempts.append(dict(delivery_day="2026-07-01",current_auction=venue,cutoff_utc=issues[venue],
+                auction_price_information="causal_point_forecast",price_forecast_cutoff_utc=issues[venue],
+                auction_price_forecasts=market_data))
+            for k in range(48 if venue=="IDA3" else 0,96):
+                qty = .25 if venue=="DA" else 0.
+                aq.append({"trade_id":f"{venue}-{k}","auction":venue,"delivery_day":"2026-07-01","interval_id":ids[k],"quantity_mwh":qty,
+                           "price_eur_per_mwh":100.,"cashflow_eur":100*qty,"transaction_fee_eur":0.,
+                           "submission_time":issues[venue],"publication_time":(pd.Timestamp(issues[venue])+pd.Timedelta(minutes=45)).isoformat()})
+        (dst/"json/optimization_attempts.json").write_text(json.dumps(attempts))
+        pd.DataFrame(aq).to_csv(csv/"accepted_trades.csv",index=False)
+        if "xbid" in arm:
+            config["xbid"] = {"seed":int(arm[-2:]),"database":str(db),"horizon_minutes":120}
+            (dst/"json"/"xbid_market.json").write_text(json.dumps({"seed":int(arm[-2:]),"records_sha256":"test"}))
+            df["auction_position_mwh"]=.25
+            for field in ("xbid_position_mwh","xbid_cashflow_eur","xbid_fee_eur"):
+                df[field]=0.
+            pd.DataFrame(columns=["cutoff_utc","interval_id","delivery_start_utc","requested_mwh","filled_mwh"]).to_csv(csv/"xbid_requests.csv",index=False)
+            pd.DataFrame(columns=["trade_id","cutoff_utc","signed_mwh","interval_id","price_eur_per_mwh","cashflow_eur","transaction_fee_eur"]).to_csv(csv/"xbid_fills.csv",index=False)
+            pd.DataFrame({"cutoff_utc":ids,"status":"no_open_products","has_plan":False}).to_csv(csv/"xbid_decisions.csv",index=False)
+        (tmp_path/"arm_configs"/(arm+".json")).write_text(json.dumps(config))
+        df.to_csv(csv/"realized_dispatch.csv",index=False)
+        pd.DataFrame([{"delivery_day":"2026-07-01","net_profit_eur":2400.,"auction_revenue_eur":2400.,
+                       "imbalance_cashflow_eur":0.,"absolute_imbalance_mwh":0.,"pv_realized_energy_mwh":24.,
+                       "curtailment_mwh":0.}]).to_csv(csv/"daily_kpis.csv",index=False)
+    result = report.report(tmp_path)
+    assert result["status"]=="passed"
+    assert result["chronos_common_inputs"]["identical_da_requests"] == 1
+    assert result["arms"]["all_auctions"]["chronos"]["verified_chronos_curves"] == 10
+    assert result["arms"]["all_auctions"]["chronos"]["already_published_curves"] == 6
+    summary = pd.read_csv(tmp_path/"monthly_metrics.csv")
+    assert np.allclose(summary.net_profit_eur, 2400.)
+    assert np.allclose(summary.terminal_soc_pct, 50.)
+    assert np.allclose(summary[["actual_efc","unfilled_mwh","xbid_buy_cash_eur","xbid_sell_cash_eur"]], 0.)
+    assert set(summary.arm) == set(report.ARMS)
+    assert (tmp_path/"summary.md").is_file()
+    assert "DA only is the matched comparison" in (tmp_path/"summary.md").read_text()
+    assert (tmp_path/"daily_comparison.png").stat().st_size > 0
+    bad_daily = tmp_path/"runs"/"da_only"/"csv"/"realized_dispatch.csv"
+    bad = pd.read_csv(bad_daily)
+    bad.loc[2,"imbalance_price_eur_mwh"]=43.
+    bad.to_csv(bad_daily,index=False)
+    with pytest.raises(ValueError,match="pinned Terna"):
+        report.audit_arm(tmp_path,"da_only")
+    bad_attempts = tmp_path/"runs/da_xbid_44/json/optimization_attempts.json"
+    active = json.loads(bad_attempts.read_text())
+    active[0]["auction_price_forecasts"]["DA"]["request_sha256"]="wrong-forecast"
+    bad_attempts.write_text(json.dumps(active))
+    with pytest.raises(ValueError,match="gate-specific Chronos"):
+        report.audit_arm(tmp_path,"da_xbid_44")
+
+
+def test_fee_audit_recomputes_marginal_crossings_and_submission_month_volume():
+    trades = pd.DataFrame({
+        "trade_id":["b","a","c"],"submission_time":["2026-07-02T00:00:00+02:00",
+            "2026-07-01T00:00:00+02:00","2026-08-01T00:00:00+02:00"],
+        "quantity_mwh":[-6.,4.,-8.],"transaction_month":["2026-07","2026-07","2026-08"],
+        "tariff_version":["v"]*3,"monthly_volume_before_mwh":[12.,8.,0.],
+        "monthly_volume_after_mwh":[18.,12.,8.],"transaction_fee_eur":[1.8,.4,0.]})
+    settings = {"mode":"gme_real","timezone":"Europe/Rome","initial_state":{"monthly_volume_mwh":{"2026-07":8}},
+        "tariffs":[{"version":"v","valid_from":"2026-01-01","valid_to":"2026-12-31",
+                    "thresholds_mwh":[10,15],"marginal_eur_per_mwh":[0,.2,.4]}]}
+    report.check_fee_schedule(trades,settings)
+    trades.loc[0,"transaction_fee_eur"] = 1.2
+    with pytest.raises(ValueError,match="marginal tariff"):
+        report.check_fee_schedule(trades,settings)
+
+
+def test_auction_cycle_budget_uses_only_observed_and_projected_prefix():
+    times = pd.date_range("2026-07-01", periods=96, freq="15min", tz="Europe/Rome").tz_convert("UTC")
+    dispatch = pd.DataFrame({"start":times,"throughput_mwh":[.4]*40+[.5]*56})
+    plans = pd.DataFrame({"delivery_day":"2026-07-01","auction":"IDA3","interval_start_utc":times[48:],
+        "interval_end_utc":times[48:]+pd.Timedelta(minutes=15),"charge_mw":.25,"discharge_mw":0.})
+    prefix = [{"start":t.isoformat(),"end":(t+pd.Timedelta(minutes=15)).isoformat(),
+               "charge_mw":0.5,"discharge_mw":0.} for t in times[40:48]]
+    solves = [{"delivery_day":"2026-07-01","current_auction":"IDA3","locked_prefix_projection":prefix}]
+    battery = {"capacity_mwh":5.,"daily_cycle_limit_efc":2}
+    result, skipped = report.check_auction_plans(plans,solves,dispatch,battery,1e-6)
+    assert result[0]["remaining_mwh"] == pytest.approx(3.)
+    assert result[0]["planned_mwh"] == pytest.approx(3.)
+    assert skipped == 0
+    plans.loc[0,"charge_mw"] += 0.01
+    with pytest.raises(ValueError,match="Auction cycle budget exceeded"):
+        report.check_auction_plans(plans,solves,dispatch,battery,1e-6)

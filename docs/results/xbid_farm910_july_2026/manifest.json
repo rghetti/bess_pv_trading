@@ -1,0 +1,26 @@
+{
+  "status": "complete",
+  "identity": {
+    "configuration": "ffc37d7bfa9d1d622023e1128b243e6bf2b5bbbc079e419b8605debbbcf32702",
+    "inputs": "f7e3a929979e9bf524d0df92aaf41b12ce088969221d31750a710f1cdb666f51",
+    "market": "13047880047b0c8c3e384e0d64fc39670af0997cdc5922c963c5a86c4858f0f6",
+    "source": "efa811994caf98d7d1bfc1e46debe93562683b8be36c8851abd3dc8eecd8d4c8"
+  },
+  "cases": [
+    "da_only",
+    "all_auctions",
+    "da_xbid_43",
+    "da_xbid_44",
+    "da_xbid_45"
+  ],
+  "completed": [
+    "da_xbid_44",
+    "da_xbid_43",
+    "da_xbid_45",
+    "all_auctions",
+    "da_only"
+  ],
+  "git_revision": "44b585281d83e6a75e8a8436255a4b7c9fdf4355",
+  "workers": 2,
+  "solver_threads": 2
+}

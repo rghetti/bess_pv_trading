@@ -1,0 +1,30 @@
+{
+  "first_delivery_day": "2026-07-01",
+  "last_delivery_day": "2026-07-31",
+  "records_sha256": "9747f9a573f3c33c7d805e3e1e6233bd8c4feaa5bd91fe0763d1c1101f6b2ca4",
+  "historical_legs": 1232676,
+  "lookback_minutes": 60,
+  "horizon_minutes": 120,
+  "quarter_hour_cutoffs": 2976,
+  "cutoffs_with_open_product": 2973,
+  "cutoffs_with_historical_bid_for_farm_sale": 2973,
+  "cutoffs_with_historical_offer_for_farm_buy": 2973,
+  "cutoffs_with_both_sides_across_any_products": 2973,
+  "cutoffs_with_neither_side_across_any_products": 3,
+  "open_product_windows": 17640,
+  "open_product_windows_with_same_product_both_sides": 17278,
+  "open_product_windows_with_neither_side": 197,
+  "median_bid_legs_per_cutoff": 204.0,
+  "median_offer_legs_per_cutoff": 173.0,
+  "median_bid_mwh_per_cutoff": 86.7625,
+  "median_offer_mwh_per_cutoff": 72.22500000000001,
+  "method": [
+    "Uses the run's fingerprinted NORD PT15 award archive; each window starts with no simulated consumption.",
+    "Open product means the scheduled GME phase is open, strictly before gate closure, and delivery is in the study.",
+    "Lead zero explicitly measures the current quarter, which is closed. Future leads run through the two-hour endpoint.",
+    "Counts cover same-product award legs at or after the later of phase opening and cutoff minus 60 minutes, strictly before cutoff.",
+    "Farm sales use historical buy-side legs and farm buys use historical sell-side legs. Volume is awarded MW times 0.25 h.",
+    "Opposite sides can be mirrored and adjacent cutoffs reuse overlapping lookbacks. Never sum these as independent market volume.",
+    "Zero availability may mean no qualifying historical awards. Historical awards do not establish resting depth or market uptime."
+  ]
+}
