@@ -74,6 +74,15 @@ def cases_for(config):
     cases = [(profile_id(profile), profile, "integrated", False) for profile in profiles]
     all_auctions = ("DA", "IDA1", "IDA2", "IDA3")
     study = config["continuous_participation_study"]
+    if study.get("compare_price_modes", False):
+        profiles = participation_profiles(study)
+        cases = []
+        for oracle, label in ((False, "chronos"), (True, "oracle")):
+            for profile in profiles:
+                cases.append((f"{label}__{profile_id(profile)}", profile, "integrated", oracle))
+            cases.append((f"{label}__sequential_all_auctions", all_auctions, "current_auction_only", oracle))
+            cases.append((f"{label}__perfect_pv_all_auctions", all_auctions, "perfect_pv", oracle))
+        return cases
     if study.get("sequential_all_auctions_baseline", True):
         cases.append(("sequential_all_auctions", all_auctions, "current_auction_only", False))
     if study.get("perfect_pv_baseline", True):
@@ -228,6 +237,9 @@ def save_farm_comparison(output, summaries, expected_days, plots):
                "absolute_imbalance_mwh", "curtailment_mwh", "pv_realized_energy_mwh",
                "degradation_eur"]
     monthly = daily.groupby(["profile", "month"], as_index=False)[metrics].sum()
+    monthly_production = monthly["pv_realized_energy_mwh"].replace(0.0, np.nan)
+    monthly["absolute_imbalance_pct_of_production"] = 100.0 * monthly["absolute_imbalance_mwh"] / monthly_production
+    monthly["curtailment_pct_of_production"] = 100.0 * monthly["curtailment_mwh"] / monthly_production
     totals = daily.groupby("profile", as_index=False)[metrics].sum().sort_values("net_profit_eur", ascending=False)
     # Express imbalance and curtailed energy against the same realized PV production denominator.
     production = totals["pv_realized_energy_mwh"].replace(0.0, np.nan)
@@ -238,7 +250,12 @@ def save_farm_comparison(output, summaries, expected_days, plots):
         100.0 * totals["curtailment_mwh"] / production
     )
     totals["delivery_days"] = len(expected_days)
-    totals["final_soh"] = totals.profile.map(lambda name: summaries[name]["battery_health_summary"]["final_soh"])
+    totals["final_soh"] = totals.profile.map(lambda name: (summaries[name].get("battery_health_summary") or {}).get("final_soh"))
+    for label in ("chronos", "oracle"):
+        baseline = totals.loc[totals.profile == f"{label}__DA", "net_profit_eur"]
+        if len(baseline) and baseline.iloc[0] != 0:
+            mask = totals.profile.str.startswith(f"{label}__")
+            totals.loc[mask, "gain_pct_vs_da"] = 100.0 * (totals.loc[mask, "net_profit_eur"] - baseline.iloc[0]) / abs(baseline.iloc[0])
     csv = output / "csv"
     csv.mkdir(parents=True, exist_ok=True)
     daily.to_csv(csv / "daily_participation.csv", index=False)
@@ -305,26 +322,36 @@ def summarize(batch, configs, farm_inputs, results):
                          "curtailment_pct_of_production": curtailment_pct,
                          "degradation_eur": components["degradation_eur"],
                          "throughput_mwh": summary["throughput_mwh"],
-                         "final_soh": summary["battery_health_summary"]["final_soh"],
+                         "final_soh": (summary.get("battery_health_summary") or {}).get("final_soh"),
                          "fallback_count": summary["fallback_count"]})
         if farm in farm_inputs and len(available) == len(cases_for(config)):
             save_farm_comparison(output, available, farm_inputs[farm]["days"],
                                  config["continuous_participation_study"].get("plots", True))
     table = pd.DataFrame(rows)
+    if not table.empty:
+        table["gain_pct_vs_da"] = float("nan")
+        for (farm, price), group in table.groupby(["farm", "price_information"]):
+            label = "oracle" if price == "perfect" else "chronos"
+            baseline = group.loc[group.case == f"{label}__DA", "net_profit_eur"]
+            if len(baseline) and baseline.iloc[0] != 0:
+                table.loc[group.index, "gain_pct_vs_da"] = 100.0 * (group.net_profit_eur - baseline.iloc[0]) / abs(baseline.iloc[0])
     table.to_csv(batch / "summary.csv", index=False)
-    lines = ["# Chronos-2 and shrinking-SOH participation replay", "",
+    lines = ["# Participation replay", "",
              f"Completed trajectories: {len(rows)} of {sum(len(cases_for(config)) for config in configs.values())}.", "",
-             "Forecast cases use gate-specific Chronos medians and latest eligible reviewed PV forecasts. "
-             "When enabled, the perfect reference uses realized PV and realized prices. PV models and latest market-data revisions "
-             "are retrospective; cancellation exclusions and the linear-SOH calibration are study assumptions.", "",
-             "| Farm | Case | Days | Net profit EUR | Auction revenue EUR | Imbalance EUR | Absolute imbalance MWh | Imbalance % of PV | Curtailment MWh | Curtailment % of PV | PV production MWh | Wear EUR | Final SOH |",
-             "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+             "Forecast cases use gate-specific Chronos medians. Perfect-PV cases use realized PV; "
+             "their case name identifies whether prices are forecast or perfect. PV models and latest market-data revisions "
+             "are retrospective. Gain is relative to the DA-only case for the same farm and price mode, divided by the absolute DA-only profit.", "",
+             "| Farm | Case | Days | Net profit EUR | Gain vs DA % | Auction revenue EUR | Imbalance EUR | Absolute imbalance MWh | Imbalance % of PV | Curtailment MWh | Curtailment % of PV | PV production MWh | Wear EUR | Final SOH |",
+             "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    gains = dict(zip(zip(table.farm, table.case), table.gain_pct_vs_da)) if not table.empty else {}
     for row in rows:
         imbalance_pct = f"{row['absolute_imbalance_pct_of_production']:.2f}%" if row['absolute_imbalance_pct_of_production'] is not None else "N/A"
         curtailment_pct = f"{row['curtailment_pct_of_production']:.2f}%" if row['curtailment_pct_of_production'] is not None else "N/A"
-        lines.append(f"| {row['farm']} | {row['case']} | {row['days']} | {row['net_profit_eur']:.2f} | "
+        gain = gains.get((row["farm"], row["case"]), float("nan"))
+        soh = f"{row['final_soh']:.5f}" if row['final_soh'] is not None else "N/A"
+        lines.append(f"| {row['farm']} | {row['case']} | {row['days']} | {row['net_profit_eur']:.2f} | {gain:.2f} | "
                      f"{row['auction_revenue_eur']:.2f} | {row['imbalance_cashflow_eur']:.2f} | "
-                     f"{row['absolute_imbalance_mwh']:.3f} | {imbalance_pct} | {row['curtailment_mwh']:.3f} | {curtailment_pct} | {row['pv_realized_energy_mwh']:.3f} | {row['degradation_eur']:.2f} | {row['final_soh']:.5f} |")
+                     f"{row['absolute_imbalance_mwh']:.3f} | {imbalance_pct} | {row['curtailment_mwh']:.3f} | {curtailment_pct} | {row['pv_realized_energy_mwh']:.3f} | {row['degradation_eur']:.2f} | {soh} |")
     (batch / "summary.md").write_text("\n".join(lines) + "\n")
 
 
