@@ -1,0 +1,3791 @@
+{
+  "status": "passed",
+  "arms": {
+    "all_auctions": {
+      "chronos": {
+        "provider": "chronos2_gate_database",
+        "point": "median_0.5",
+        "database_sha256": "c3733710785c744fe56f811b3b6535c4c7cacb98861808730f55bbd3c888f40f",
+        "attempts": 122,
+        "verified_chronos_curves": 302,
+        "already_published_curves": 180,
+        "da_requests_by_delivery_day": {
+          "2026-07-01": "c8ac113db85fcf30ec4560b5f2dbf0ff83826097c8f0f85e8a7dadd0709ea617",
+          "2026-07-02": "aaa368a7a7297746b93852c4ba7ad51ff8601b21742633a663ca5e1079d59b65",
+          "2026-07-03": "9722bf32bec33ac3763ce89e8cbbc09a0d0044e36a4bac988e30a7b933006f61",
+          "2026-07-04": "849cd9430458483683f523eb16500af25ee420a8d45257c25442b5294b4f684c",
+          "2026-07-05": "d5e2a681d708cb0a499cb2543848183e71dcdc0d7f68e4ea5a8584d143b50746",
+          "2026-07-06": "95db744d4743798b7f5b7611dabdd59123f8d1f2e2467185aef66a4cfb5c1758",
+          "2026-07-07": "637f9efb4c363e48b62abb18200fad057c79ef1c335abd0a6ce24154a00b4022",
+          "2026-07-08": "eee6608769eee6db55ca0a9f66615fe1b8ce5ed17b2d2f8198e80d40062cff7c",
+          "2026-07-09": "56c873d97f2f6f7428d30a9bceb3a9412e799e3a7a12f87de4ec64c85560c158",
+          "2026-07-10": "72c266ab171bef6d587172f668d429cd314b02122eff894ee05246586c82533d",
+          "2026-07-11": "e7ef221b40cf071b94d71a5df9d1850c8b524f717b0f99b838a6df0929b1e572",
+          "2026-07-12": "b4a9b7a311de783e8962a48bb8439fbc3103ab5f9814af88d6d89d302c187b43",
+          "2026-07-13": "f1f95ee65ad646afe8089380a68eadb8cd436f9e317ce58a2be2083a0fcdda5b",
+          "2026-07-14": "65d3c1a087ab74513a284d506abfbb01f27e4bd93196f27d4b60ae6d6b6c1304",
+          "2026-07-15": "3664900f58f00d564daf1667c2c35ae4b62293726e95b99167b2f472837cc9ba",
+          "2026-07-16": "db80cf08210074b18182846b5ad677944145199422bdd27be916b76399eae786",
+          "2026-07-17": "e716243a25c36a8db128de1be62462787a17b1062f7c61980e33f17d945e88d1",
+          "2026-07-18": "230330d29d2c0445ce14163d664d16d1db0f1a91b2045bfef76c13ff71c0ceef",
+          "2026-07-19": "33c2f07f2a86ab1fafa89bc2c605ecb48a88dfc1ef8a5d041cfe62cbbc8faff3",
+          "2026-07-20": "d41950f522715db072a79b1da49c037c022fca271b9981a1a3be69287f61617d",
+          "2026-07-21": "b84856c824f78b3f98b426b7a10b7f9dec3ef9638f7b7d78d3f9d4cc8c9f3a4a",
+          "2026-07-22": "916b399f10b4987bee6318cdb8343cd4c2110513dabee36b50d2ab873ca44367",
+          "2026-07-23": "f7325ad6e622801082bbba3ff32c3a42d55f979b819af8b3a8500609b4a980eb",
+          "2026-07-24": "5defb372551f378ec97c28de541be68d609b9723205b99c20d9f9310cc932ffe",
+          "2026-07-25": "91a2081b11e3044f56b94665aafc7b983ac4add8e5ce18e58a01179d14b40329",
+          "2026-07-26": "5f207ac5599dc6b1112938e5e53b921af50e0e11d802c749117bc7f207eddf28",
+          "2026-07-27": "ab50d0446fdcc0aee8190faf12cf66f9c4977f3950a36cad044f9490cfe296e3",
+          "2026-07-28": "9a43d0702e06eaec042785eb1c49bbc1d07c0c3882ebc46293330fda96c96a06",
+          "2026-07-29": "32001f7157ffab83af1f9e15be97495d6caf198955438d87a28433c49ab28d2c",
+          "2026-07-30": "ffbf354b7400344f5b6f71847651c5e22af065088f6aff13425f5c4f52a8598a",
+          "2026-07-31": "2826f44b67f72501c851cbe5d0c1a0ddc507e950f15a8be64d7d882cba3a78f5"
+        },
+        "requests_sha256": "4700f4cb54307c6c2b15990d693100a99009374b937bd735b2c5c127b79e7495",
+        "unique_gate_target_requests": 302
+      },
+      "wear_eur_per_mwh_ac_throughput": 5.00579902153717,
+      "auction_cycle_checks": [
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.273777810217144
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.461277810217144
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 16.35705716732926
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.988315619707554,
+          "remaining_mwh": 15.011684380292447,
+          "planned_mwh": 10.295612669746827
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.90016575161075
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.475168003491337
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.40541879853282
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.509132808920517,
+          "remaining_mwh": 15.490867191079483,
+          "planned_mwh": 5.8185908947098195
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.4842818174899604,
+          "remaining_mwh": 17.51571818251004,
+          "planned_mwh": 5.682189399442766
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.107234080141788
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.478984380593051
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.028601723384857,
+          "remaining_mwh": 17.971398276615144,
+          "planned_mwh": 10.437658735384696
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.590426519258449
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.041806342502714
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.695729311972137
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.433825637071578,
+          "remaining_mwh": 17.56617436292842,
+          "planned_mwh": 8.87641210381524
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.24045159826589
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.359108719408539
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.5512945572853085,
+          "remaining_mwh": 17.44870544271469,
+          "planned_mwh": 8.234108719408537
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.986936161191887
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.833770546482627
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.262824406799957
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.2824745654403102,
+          "remaining_mwh": 17.71752543455969,
+          "planned_mwh": 6.652517521734733
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.664518651063865
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.80864089983432
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.6078511099815365,
+          "remaining_mwh": 18.392148890018465,
+          "planned_mwh": 8.123131386048291
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.418333339676179
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 6.421608719408539
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.984108719408539
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.1229499273896213,
+          "remaining_mwh": 16.87705007261038,
+          "planned_mwh": 6.951100459257789
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.50751340684891
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.359108719408539
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.9435497925877563,
+          "remaining_mwh": 16.056450207412244,
+          "planned_mwh": 6.36178857036608
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.37948052745623
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 4.140066098568489
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.002002259760376
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.2854675854019804,
+          "remaining_mwh": 17.71453241459802,
+          "planned_mwh": 6.874684128344088
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.50533326593203
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.651904543707314
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.346448005749146
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 6.907108104857414,
+          "remaining_mwh": 13.092891895142586,
+          "planned_mwh": 2.5140107398338625
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 6.626800450760376
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.849033789606517
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.0249123845961
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.785235266465195
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.02217997740212
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.257791167348648
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.6578952950298758,
+          "remaining_mwh": 18.342104704970126,
+          "planned_mwh": 7.017030490870385
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.307356006315931
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.27694572989811
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.41925527896732,
+          "remaining_mwh": 15.58074472103268,
+          "planned_mwh": 6.380358218341971
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.442322928353386
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.737322305859072,
+          "remaining_mwh": 15.262677694140928,
+          "planned_mwh": 7.80779495574116
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.321244895204819
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.68235600631593
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.819994068145753
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.0911745790616654,
+          "remaining_mwh": 16.908825420938335,
+          "planned_mwh": 7.606996238140665
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.396540641839929
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.012883902026573
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 5.6963854708425945,
+          "remaining_mwh": 14.303614529157405,
+          "planned_mwh": 3.4407643005358706
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.29914143765497
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.972820986016865
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.046608719408539
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 0.9842757775783529,
+          "remaining_mwh": 19.015724222421646,
+          "planned_mwh": 6.65800995766457
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.352838319683987
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.9450064253897725
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 12.674865689390263
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 6.813791350921987,
+          "remaining_mwh": 13.186208649078013,
+          "planned_mwh": 8.386383096224758
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.307356006315931
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.9133074864694635
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.73777604483399
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.335923666648567,
+          "remaining_mwh": 15.664076333351433,
+          "planned_mwh": 3.877317083389312
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.307356006315931
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.609108719408539
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.984108719408539
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.61396591039747,
+          "remaining_mwh": 15.38603408960253,
+          "planned_mwh": 4.758346376025042
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.661289711539864
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.938444821785511
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.697448148381884
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.607639106181036,
+          "remaining_mwh": 16.392360893818964,
+          "planned_mwh": 6.1113078491905295
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.609108719408539
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.102816655748448
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.032344958060317,
+          "remaining_mwh": 15.967655041939683,
+          "planned_mwh": 5.501575275490709
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.754604655783002
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.147959325632453
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.644545084081687,
+          "remaining_mwh": 17.355454915918312,
+          "planned_mwh": 6.129335198874674
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.599258335264153
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.664233789801722
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 14.187185711761343
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.596199146587898,
+          "remaining_mwh": 16.4038008534121,
+          "planned_mwh": 9.448615530312086
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.090319462017842
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 14.540001844306815
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 6.625954924868802,
+          "remaining_mwh": 13.374045075131198,
+          "planned_mwh": 9.653671033865903
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.799436161191887
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.88539284643543
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.370454367097908
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 0.5533672267783841,
+          "remaining_mwh": 19.446632773221616,
+          "planned_mwh": 8.234108719408539
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.471522250672294
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.1162670635000853,
+          "remaining_mwh": 16.883732936499914,
+          "planned_mwh": 9.64209173587148
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.916666666666664
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.462584740839151
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.946462476384308
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.4136779919059053,
+          "remaining_mwh": 17.586322008094093,
+          "planned_mwh": 9.085651435390183
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.799436161191887
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.916956562959072
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.250825050080776
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.9184877217710006,
+          "remaining_mwh": 17.081512278229,
+          "planned_mwh": 9.024295901571673
+        }
+      ],
+      "retained_auction_plans": 0,
+      "auction_trades": 10272,
+      "initial_soc_mwh": 2.5,
+      "final_soc_mwh": 2.0,
+      "min_soc_mwh": 0.35,
+      "max_soc_mwh": 4.65,
+      "days_exceeding_2_efc": 0
+    },
+    "all_auctions_xbid_43": {
+      "chronos": {
+        "provider": "chronos2_gate_database",
+        "point": "median_0.5",
+        "database_sha256": "c3733710785c744fe56f811b3b6535c4c7cacb98861808730f55bbd3c888f40f",
+        "attempts": 122,
+        "verified_chronos_curves": 302,
+        "already_published_curves": 180,
+        "da_requests_by_delivery_day": {
+          "2026-07-01": "c8ac113db85fcf30ec4560b5f2dbf0ff83826097c8f0f85e8a7dadd0709ea617",
+          "2026-07-02": "aaa368a7a7297746b93852c4ba7ad51ff8601b21742633a663ca5e1079d59b65",
+          "2026-07-03": "9722bf32bec33ac3763ce89e8cbbc09a0d0044e36a4bac988e30a7b933006f61",
+          "2026-07-04": "849cd9430458483683f523eb16500af25ee420a8d45257c25442b5294b4f684c",
+          "2026-07-05": "d5e2a681d708cb0a499cb2543848183e71dcdc0d7f68e4ea5a8584d143b50746",
+          "2026-07-06": "95db744d4743798b7f5b7611dabdd59123f8d1f2e2467185aef66a4cfb5c1758",
+          "2026-07-07": "637f9efb4c363e48b62abb18200fad057c79ef1c335abd0a6ce24154a00b4022",
+          "2026-07-08": "eee6608769eee6db55ca0a9f66615fe1b8ce5ed17b2d2f8198e80d40062cff7c",
+          "2026-07-09": "56c873d97f2f6f7428d30a9bceb3a9412e799e3a7a12f87de4ec64c85560c158",
+          "2026-07-10": "72c266ab171bef6d587172f668d429cd314b02122eff894ee05246586c82533d",
+          "2026-07-11": "e7ef221b40cf071b94d71a5df9d1850c8b524f717b0f99b838a6df0929b1e572",
+          "2026-07-12": "b4a9b7a311de783e8962a48bb8439fbc3103ab5f9814af88d6d89d302c187b43",
+          "2026-07-13": "f1f95ee65ad646afe8089380a68eadb8cd436f9e317ce58a2be2083a0fcdda5b",
+          "2026-07-14": "65d3c1a087ab74513a284d506abfbb01f27e4bd93196f27d4b60ae6d6b6c1304",
+          "2026-07-15": "3664900f58f00d564daf1667c2c35ae4b62293726e95b99167b2f472837cc9ba",
+          "2026-07-16": "db80cf08210074b18182846b5ad677944145199422bdd27be916b76399eae786",
+          "2026-07-17": "e716243a25c36a8db128de1be62462787a17b1062f7c61980e33f17d945e88d1",
+          "2026-07-18": "230330d29d2c0445ce14163d664d16d1db0f1a91b2045bfef76c13ff71c0ceef",
+          "2026-07-19": "33c2f07f2a86ab1fafa89bc2c605ecb48a88dfc1ef8a5d041cfe62cbbc8faff3",
+          "2026-07-20": "d41950f522715db072a79b1da49c037c022fca271b9981a1a3be69287f61617d",
+          "2026-07-21": "b84856c824f78b3f98b426b7a10b7f9dec3ef9638f7b7d78d3f9d4cc8c9f3a4a",
+          "2026-07-22": "916b399f10b4987bee6318cdb8343cd4c2110513dabee36b50d2ab873ca44367",
+          "2026-07-23": "f7325ad6e622801082bbba3ff32c3a42d55f979b819af8b3a8500609b4a980eb",
+          "2026-07-24": "5defb372551f378ec97c28de541be68d609b9723205b99c20d9f9310cc932ffe",
+          "2026-07-25": "91a2081b11e3044f56b94665aafc7b983ac4add8e5ce18e58a01179d14b40329",
+          "2026-07-26": "5f207ac5599dc6b1112938e5e53b921af50e0e11d802c749117bc7f207eddf28",
+          "2026-07-27": "ab50d0446fdcc0aee8190faf12cf66f9c4977f3950a36cad044f9490cfe296e3",
+          "2026-07-28": "9a43d0702e06eaec042785eb1c49bbc1d07c0c3882ebc46293330fda96c96a06",
+          "2026-07-29": "32001f7157ffab83af1f9e15be97495d6caf198955438d87a28433c49ab28d2c",
+          "2026-07-30": "ffbf354b7400344f5b6f71847651c5e22af065088f6aff13425f5c4f52a8598a",
+          "2026-07-31": "2826f44b67f72501c851cbe5d0c1a0ddc507e950f15a8be64d7d882cba3a78f5"
+        },
+        "requests_sha256": "4700f4cb54307c6c2b15990d693100a99009374b937bd735b2c5c127b79e7495",
+        "unique_gate_target_requests": 302
+      },
+      "wear_eur_per_mwh_ac_throughput": 5.00579902153717,
+      "auction_cycle_checks": [
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.273777810217144
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.461277810217144
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 16.35705716732926
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.863193718530685,
+          "remaining_mwh": 15.136806281469315,
+          "planned_mwh": 10.459657262555016
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.736121158802561
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.475168003491337
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.628433580381245
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.484515039168297,
+          "remaining_mwh": 17.515484960831703,
+          "planned_mwh": 8.600283373005759
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.714044528977698
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.4421467959939447,
+          "remaining_mwh": 17.557853204006054,
+          "planned_mwh": 5.278342544482665
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.591662059266989
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.212031708987222
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.478984380593051
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.028601723384857,
+          "remaining_mwh": 17.971398276615144,
+          "planned_mwh": 10.437658735384696
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.590426519258449
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.04099534978497
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.695729311972137
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.401565453603116,
+          "remaining_mwh": 17.598434546396884,
+          "planned_mwh": 8.735011899961393
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.584503387304423
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.359108719408539
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.309753964549303,
+          "remaining_mwh": 16.6902460354507,
+          "planned_mwh": 8.234108719408537
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.657219188268606
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.059244525466362
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.003894062902999,
+          "remaining_mwh": 17.996105937097,
+          "planned_mwh": 6.463628567869492
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.664518651063865
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.80864089983432
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.5078511099815368,
+          "remaining_mwh": 18.492148890018463,
+          "planned_mwh": 8.01202027493718
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.529444450787289
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 6.421608719408539
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.984108719408539
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.922949927389622,
+          "remaining_mwh": 17.077050072610376,
+          "planned_mwh": 7.151100459257788
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.496520695209504
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.359108719408539
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.4971812651753416,
+          "remaining_mwh": 16.502818734824658,
+          "planned_mwh": 6.808157097778494
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.376212202127403
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 4.140066098568489
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.007277887307879
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.474603453581182,
+          "remaining_mwh": 17.52539654641882,
+          "planned_mwh": 6.637808720489371
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.202145398862784
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.488506236765327
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.53668367714096
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.496849373566503,
+          "remaining_mwh": 15.503150626433497,
+          "planned_mwh": 5.120212836994093
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 6.626800450760376
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.538295910109703
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.25753067403697
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.931680707302628
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.02217997740212
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.257791167348648
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.6578952950298758,
+          "remaining_mwh": 18.342104704970126,
+          "planned_mwh": 7.017030490870385
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.307356006315931
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.27694572989811
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.41925527896732,
+          "remaining_mwh": 15.58074472103268,
+          "planned_mwh": 6.380358218341971
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.442322928353386
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.645305921270723,
+          "remaining_mwh": 16.354694078729278,
+          "planned_mwh": 6.910607279298167
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.321244895204819
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.68235600631593
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.819994068145753
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.0911745790616654,
+          "remaining_mwh": 16.908825420938335,
+          "planned_mwh": 7.606996238140665
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.396540641839929
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.012883902026573
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 5.671385470842594,
+          "remaining_mwh": 14.328614529157406,
+          "planned_mwh": 3.412986522758092
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.274141437654968
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.972820986016865
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.046608719408539
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 0.9295713746547691,
+          "remaining_mwh": 19.07042862534523,
+          "planned_mwh": 6.549415268613259
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.352838319683988
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.9450064253897725
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 12.474664537756748
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 8.235593542854218,
+          "remaining_mwh": 11.764406457145782,
+          "planned_mwh": 7.069683177487596
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.307356006315931
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.194420210349808
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.800392009252565
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.372231028517179,
+          "remaining_mwh": 15.627768971482821,
+          "planned_mwh": 3.877317083389312
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.470077209883278
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.609108719408539
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.944631329380822
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.456420205102191,
+          "remaining_mwh": 15.54357979489781,
+          "planned_mwh": 5.197620358510178
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.661289711539864
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.938444821785511
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.697448148381884
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.420182426836859,
+          "remaining_mwh": 16.57981757316314,
+          "planned_mwh": 6.298764528534707
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.609108719408539
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.935416168877676
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.639944471189546,
+          "remaining_mwh": 16.360055528810456,
+          "planned_mwh": 5.409908608824042
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.664604655783001
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.057959325632453
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.9545450840816865,
+          "remaining_mwh": 18.045454915918313,
+          "planned_mwh": 6.197206133541161
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.529003669507926
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.59973800570977
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 14.187185711761343
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.836199146587898,
+          "remaining_mwh": 17.163800853412102,
+          "planned_mwh": 9.448615530312086
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.090319462017842
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 14.540001844306815
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 6.312373046494274,
+          "remaining_mwh": 13.687626953505726,
+          "planned_mwh": 9.305246724560874
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.48585428281736
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.56869875263732
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.370454367097908
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 0.5533672267783841,
+          "remaining_mwh": 19.446632773221616,
+          "planned_mwh": 8.234108719408539
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.471522250672294
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.631655904564261,
+          "remaining_mwh": 17.368344095435738,
+          "planned_mwh": 10.053634892609454
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.916666666666664
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.462584740839151
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.946462476384308
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.213677991905906,
+          "remaining_mwh": 17.786322008094093,
+          "planned_mwh": 8.65231810205685
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.799436161191887
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.916956562959072
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.250825050080776
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.9184877217710006,
+          "remaining_mwh": 17.081512278229,
+          "planned_mwh": 9.024295901571673
+        }
+      ],
+      "retained_auction_plans": 0,
+      "advisory_inventory": {
+        "planning_horizon_policy": "legacy_remainder_of_day",
+        "terminal_soc_policy": "legacy_horizon_end",
+        "horizon_minutes": 120,
+        "attempted": 2973,
+        "solved": 2973,
+        "solved_with_target": 2973,
+        "solved_with_target_at_locked_boundary": 0,
+        "target_energy_mwh": 2.5,
+        "terminal_inventory_penalty_eur_per_mwh": 50.0
+      },
+      "xbid_records_sha256": "9747f9a573f3c33c7d805e3e1e6233bd8c4feaa5bd91fe0763d1c1101f6b2ca4",
+      "verified_advisory_forecasts": 2973,
+      "forecast_model": "four_cycle_tcn_core_029",
+      "ida3_planning": {
+        "active_decisions": 1170,
+        "active_decisions_with_nonzero_volume": 1170,
+        "eligible_decision_product_pairs": 56160,
+        "distinct_eligible_delivery_products": 1440,
+        "gross_mwh_across_decision_product_pairs": 63395.0131404085,
+        "maximum_gross_mwh_per_decision": 75.712,
+        "maximum_absolute_mwh_per_product": 1.6595,
+        "eligible_tradable_pairs": 0,
+        "gross_mwh_on_tradable_pairs": 0.0
+      },
+      "advisory_decisions": 2976,
+      "historical_legs_used": 1120,
+      "advisory_statuses": {
+        "optimal": 2973,
+        "no_open_products": 3
+      },
+      "auction_trades": 10272,
+      "initial_soc_mwh": 2.5,
+      "final_soc_mwh": 2.0,
+      "min_soc_mwh": 0.35,
+      "max_soc_mwh": 4.65,
+      "days_exceeding_2_efc": 0
+    },
+    "all_auctions_xbid_44": {
+      "chronos": {
+        "provider": "chronos2_gate_database",
+        "point": "median_0.5",
+        "database_sha256": "c3733710785c744fe56f811b3b6535c4c7cacb98861808730f55bbd3c888f40f",
+        "attempts": 122,
+        "verified_chronos_curves": 302,
+        "already_published_curves": 180,
+        "da_requests_by_delivery_day": {
+          "2026-07-01": "c8ac113db85fcf30ec4560b5f2dbf0ff83826097c8f0f85e8a7dadd0709ea617",
+          "2026-07-02": "aaa368a7a7297746b93852c4ba7ad51ff8601b21742633a663ca5e1079d59b65",
+          "2026-07-03": "9722bf32bec33ac3763ce89e8cbbc09a0d0044e36a4bac988e30a7b933006f61",
+          "2026-07-04": "849cd9430458483683f523eb16500af25ee420a8d45257c25442b5294b4f684c",
+          "2026-07-05": "d5e2a681d708cb0a499cb2543848183e71dcdc0d7f68e4ea5a8584d143b50746",
+          "2026-07-06": "95db744d4743798b7f5b7611dabdd59123f8d1f2e2467185aef66a4cfb5c1758",
+          "2026-07-07": "637f9efb4c363e48b62abb18200fad057c79ef1c335abd0a6ce24154a00b4022",
+          "2026-07-08": "eee6608769eee6db55ca0a9f66615fe1b8ce5ed17b2d2f8198e80d40062cff7c",
+          "2026-07-09": "56c873d97f2f6f7428d30a9bceb3a9412e799e3a7a12f87de4ec64c85560c158",
+          "2026-07-10": "72c266ab171bef6d587172f668d429cd314b02122eff894ee05246586c82533d",
+          "2026-07-11": "e7ef221b40cf071b94d71a5df9d1850c8b524f717b0f99b838a6df0929b1e572",
+          "2026-07-12": "b4a9b7a311de783e8962a48bb8439fbc3103ab5f9814af88d6d89d302c187b43",
+          "2026-07-13": "f1f95ee65ad646afe8089380a68eadb8cd436f9e317ce58a2be2083a0fcdda5b",
+          "2026-07-14": "65d3c1a087ab74513a284d506abfbb01f27e4bd93196f27d4b60ae6d6b6c1304",
+          "2026-07-15": "3664900f58f00d564daf1667c2c35ae4b62293726e95b99167b2f472837cc9ba",
+          "2026-07-16": "db80cf08210074b18182846b5ad677944145199422bdd27be916b76399eae786",
+          "2026-07-17": "e716243a25c36a8db128de1be62462787a17b1062f7c61980e33f17d945e88d1",
+          "2026-07-18": "230330d29d2c0445ce14163d664d16d1db0f1a91b2045bfef76c13ff71c0ceef",
+          "2026-07-19": "33c2f07f2a86ab1fafa89bc2c605ecb48a88dfc1ef8a5d041cfe62cbbc8faff3",
+          "2026-07-20": "d41950f522715db072a79b1da49c037c022fca271b9981a1a3be69287f61617d",
+          "2026-07-21": "b84856c824f78b3f98b426b7a10b7f9dec3ef9638f7b7d78d3f9d4cc8c9f3a4a",
+          "2026-07-22": "916b399f10b4987bee6318cdb8343cd4c2110513dabee36b50d2ab873ca44367",
+          "2026-07-23": "f7325ad6e622801082bbba3ff32c3a42d55f979b819af8b3a8500609b4a980eb",
+          "2026-07-24": "5defb372551f378ec97c28de541be68d609b9723205b99c20d9f9310cc932ffe",
+          "2026-07-25": "91a2081b11e3044f56b94665aafc7b983ac4add8e5ce18e58a01179d14b40329",
+          "2026-07-26": "5f207ac5599dc6b1112938e5e53b921af50e0e11d802c749117bc7f207eddf28",
+          "2026-07-27": "ab50d0446fdcc0aee8190faf12cf66f9c4977f3950a36cad044f9490cfe296e3",
+          "2026-07-28": "9a43d0702e06eaec042785eb1c49bbc1d07c0c3882ebc46293330fda96c96a06",
+          "2026-07-29": "32001f7157ffab83af1f9e15be97495d6caf198955438d87a28433c49ab28d2c",
+          "2026-07-30": "ffbf354b7400344f5b6f71847651c5e22af065088f6aff13425f5c4f52a8598a",
+          "2026-07-31": "2826f44b67f72501c851cbe5d0c1a0ddc507e950f15a8be64d7d882cba3a78f5"
+        },
+        "requests_sha256": "4700f4cb54307c6c2b15990d693100a99009374b937bd735b2c5c127b79e7495",
+        "unique_gate_target_requests": 302
+      },
+      "wear_eur_per_mwh_ac_throughput": 5.00579902153717,
+      "auction_cycle_checks": [
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.273777810217144
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.461277810217144
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 16.35705716732926
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.863193718530685,
+          "remaining_mwh": 15.136806281469315,
+          "planned_mwh": 10.459657262555016
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.736121158802561
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.475168003491337
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.628433580381245
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.484515039168297,
+          "remaining_mwh": 17.515484960831703,
+          "planned_mwh": 8.600283373005759
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.714044528977698
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.4421467959939447,
+          "remaining_mwh": 17.557853204006054,
+          "planned_mwh": 5.278342544482665
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.591662059266989
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.212031708987222
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.478984380593051
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.028601723384857,
+          "remaining_mwh": 17.971398276615144,
+          "planned_mwh": 10.437658735384696
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.590426519258449
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.04099534978497
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.695729311972137
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.401565453603116,
+          "remaining_mwh": 17.598434546396884,
+          "planned_mwh": 8.735011899961393
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.584503387304423
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.359108719408539
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.309753964549303,
+          "remaining_mwh": 16.6902460354507,
+          "planned_mwh": 8.234108719408537
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.657219188268606
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.059244525466362
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.003894062902999,
+          "remaining_mwh": 17.996105937097,
+          "planned_mwh": 6.463628567869492
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.664518651063865
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.80864089983432
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.5078511099815368,
+          "remaining_mwh": 18.492148890018463,
+          "planned_mwh": 8.01202027493718
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.529444450787289
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 6.421608719408539
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.984108719408539
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.922949927389622,
+          "remaining_mwh": 17.077050072610376,
+          "planned_mwh": 7.151100459257788
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.496520695209504
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.359108719408539
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.4971812651753416,
+          "remaining_mwh": 16.502818734824658,
+          "planned_mwh": 6.808157097778494
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.376212202127403
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 4.140066098568489
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.007277887307879
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.474603453581182,
+          "remaining_mwh": 17.52539654641882,
+          "planned_mwh": 6.637808720489371
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.202145398862784
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.488506236765327
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.53668367714096
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.496849373566503,
+          "remaining_mwh": 15.503150626433497,
+          "planned_mwh": 5.120212836994093
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 6.626800450760376
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.538295910109703
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.25753067403697
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.931680707302627
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.02217997740212
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.257791167348648
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.6578952950298758,
+          "remaining_mwh": 18.342104704970126,
+          "planned_mwh": 7.017030490870385
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.307356006315931
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.27694572989811
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.41925527896732,
+          "remaining_mwh": 15.58074472103268,
+          "planned_mwh": 6.380358218341971
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.442322928353386
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.645305921270723,
+          "remaining_mwh": 16.354694078729278,
+          "planned_mwh": 6.910607279298167
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.321244895204819
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.68235600631593
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.819994068145753
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.0911745790616654,
+          "remaining_mwh": 16.908825420938335,
+          "planned_mwh": 7.606996238140665
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.396540641839929
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.012883902026573
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 5.671385470842594,
+          "remaining_mwh": 14.328614529157406,
+          "planned_mwh": 3.412986522758092
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.274141437654968
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.972820986016865
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.046608719408539
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 0.9295713746547691,
+          "remaining_mwh": 19.07042862534523,
+          "planned_mwh": 6.549415268613259
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.352838319683988
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.9450064253897725
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 12.474664537756748
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 8.235593542854218,
+          "remaining_mwh": 11.764406457145782,
+          "planned_mwh": 7.069683177487596
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.307356006315931
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.194420210349808
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.800392009252565
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.37223102851718,
+          "remaining_mwh": 15.62776897148282,
+          "planned_mwh": 3.877317083389312
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.470077209883278
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.609108719408539
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.944631329380822
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.456420205102191,
+          "remaining_mwh": 15.54357979489781,
+          "planned_mwh": 5.197620358510178
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.661289711539864
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.938444821785511
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.697448148381884
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.420182426836859,
+          "remaining_mwh": 16.57981757316314,
+          "planned_mwh": 6.298764528534707
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.609108719408539
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.935416168877676
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.639944471189546,
+          "remaining_mwh": 16.360055528810456,
+          "planned_mwh": 5.409908608824042
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.664604655783001
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.057959325632453
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.9545450840816865,
+          "remaining_mwh": 18.045454915918313,
+          "planned_mwh": 6.197206133541161
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.529003669507926
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.59973800570977
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 14.187185711761343
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.8361991465878984,
+          "remaining_mwh": 17.163800853412102,
+          "planned_mwh": 9.448615530312086
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.090319462017842
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 14.540001844306815
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 6.312373046494274,
+          "remaining_mwh": 13.687626953505726,
+          "planned_mwh": 9.305246724560874
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.48585428281736
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.56869875263732
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.370454367097908
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 0.5533672267783841,
+          "remaining_mwh": 19.446632773221616,
+          "planned_mwh": 8.234108719408539
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.471522250672294
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.631655904564261,
+          "remaining_mwh": 17.368344095435738,
+          "planned_mwh": 10.053634892609454
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.916666666666664
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.462584740839151
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.946462476384308
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.213677991905906,
+          "remaining_mwh": 17.786322008094093,
+          "planned_mwh": 8.65231810205685
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.799436161191887
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.916956562959072
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.250825050080776
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.9184877217710006,
+          "remaining_mwh": 17.081512278229,
+          "planned_mwh": 9.024295901571673
+        }
+      ],
+      "retained_auction_plans": 0,
+      "advisory_inventory": {
+        "planning_horizon_policy": "legacy_remainder_of_day",
+        "terminal_soc_policy": "legacy_horizon_end",
+        "horizon_minutes": 120,
+        "attempted": 2973,
+        "solved": 2973,
+        "solved_with_target": 2973,
+        "solved_with_target_at_locked_boundary": 0,
+        "target_energy_mwh": 2.5,
+        "terminal_inventory_penalty_eur_per_mwh": 50.0
+      },
+      "xbid_records_sha256": "9747f9a573f3c33c7d805e3e1e6233bd8c4feaa5bd91fe0763d1c1101f6b2ca4",
+      "verified_advisory_forecasts": 2973,
+      "forecast_model": "four_cycle_tcn_core_029",
+      "ida3_planning": {
+        "active_decisions": 1170,
+        "active_decisions_with_nonzero_volume": 1170,
+        "eligible_decision_product_pairs": 56160,
+        "distinct_eligible_delivery_products": 1440,
+        "gross_mwh_across_decision_product_pairs": 63395.0131404085,
+        "maximum_gross_mwh_per_decision": 75.712,
+        "maximum_absolute_mwh_per_product": 1.6595,
+        "eligible_tradable_pairs": 0,
+        "gross_mwh_on_tradable_pairs": 0.0
+      },
+      "advisory_decisions": 2976,
+      "historical_legs_used": 1115,
+      "advisory_statuses": {
+        "optimal": 2973,
+        "no_open_products": 3
+      },
+      "auction_trades": 10272,
+      "initial_soc_mwh": 2.5,
+      "final_soc_mwh": 2.0,
+      "min_soc_mwh": 0.35,
+      "max_soc_mwh": 4.65,
+      "days_exceeding_2_efc": 0
+    },
+    "all_auctions_xbid_45": {
+      "chronos": {
+        "provider": "chronos2_gate_database",
+        "point": "median_0.5",
+        "database_sha256": "c3733710785c744fe56f811b3b6535c4c7cacb98861808730f55bbd3c888f40f",
+        "attempts": 122,
+        "verified_chronos_curves": 302,
+        "already_published_curves": 180,
+        "da_requests_by_delivery_day": {
+          "2026-07-01": "c8ac113db85fcf30ec4560b5f2dbf0ff83826097c8f0f85e8a7dadd0709ea617",
+          "2026-07-02": "aaa368a7a7297746b93852c4ba7ad51ff8601b21742633a663ca5e1079d59b65",
+          "2026-07-03": "9722bf32bec33ac3763ce89e8cbbc09a0d0044e36a4bac988e30a7b933006f61",
+          "2026-07-04": "849cd9430458483683f523eb16500af25ee420a8d45257c25442b5294b4f684c",
+          "2026-07-05": "d5e2a681d708cb0a499cb2543848183e71dcdc0d7f68e4ea5a8584d143b50746",
+          "2026-07-06": "95db744d4743798b7f5b7611dabdd59123f8d1f2e2467185aef66a4cfb5c1758",
+          "2026-07-07": "637f9efb4c363e48b62abb18200fad057c79ef1c335abd0a6ce24154a00b4022",
+          "2026-07-08": "eee6608769eee6db55ca0a9f66615fe1b8ce5ed17b2d2f8198e80d40062cff7c",
+          "2026-07-09": "56c873d97f2f6f7428d30a9bceb3a9412e799e3a7a12f87de4ec64c85560c158",
+          "2026-07-10": "72c266ab171bef6d587172f668d429cd314b02122eff894ee05246586c82533d",
+          "2026-07-11": "e7ef221b40cf071b94d71a5df9d1850c8b524f717b0f99b838a6df0929b1e572",
+          "2026-07-12": "b4a9b7a311de783e8962a48bb8439fbc3103ab5f9814af88d6d89d302c187b43",
+          "2026-07-13": "f1f95ee65ad646afe8089380a68eadb8cd436f9e317ce58a2be2083a0fcdda5b",
+          "2026-07-14": "65d3c1a087ab74513a284d506abfbb01f27e4bd93196f27d4b60ae6d6b6c1304",
+          "2026-07-15": "3664900f58f00d564daf1667c2c35ae4b62293726e95b99167b2f472837cc9ba",
+          "2026-07-16": "db80cf08210074b18182846b5ad677944145199422bdd27be916b76399eae786",
+          "2026-07-17": "e716243a25c36a8db128de1be62462787a17b1062f7c61980e33f17d945e88d1",
+          "2026-07-18": "230330d29d2c0445ce14163d664d16d1db0f1a91b2045bfef76c13ff71c0ceef",
+          "2026-07-19": "33c2f07f2a86ab1fafa89bc2c605ecb48a88dfc1ef8a5d041cfe62cbbc8faff3",
+          "2026-07-20": "d41950f522715db072a79b1da49c037c022fca271b9981a1a3be69287f61617d",
+          "2026-07-21": "b84856c824f78b3f98b426b7a10b7f9dec3ef9638f7b7d78d3f9d4cc8c9f3a4a",
+          "2026-07-22": "916b399f10b4987bee6318cdb8343cd4c2110513dabee36b50d2ab873ca44367",
+          "2026-07-23": "f7325ad6e622801082bbba3ff32c3a42d55f979b819af8b3a8500609b4a980eb",
+          "2026-07-24": "5defb372551f378ec97c28de541be68d609b9723205b99c20d9f9310cc932ffe",
+          "2026-07-25": "91a2081b11e3044f56b94665aafc7b983ac4add8e5ce18e58a01179d14b40329",
+          "2026-07-26": "5f207ac5599dc6b1112938e5e53b921af50e0e11d802c749117bc7f207eddf28",
+          "2026-07-27": "ab50d0446fdcc0aee8190faf12cf66f9c4977f3950a36cad044f9490cfe296e3",
+          "2026-07-28": "9a43d0702e06eaec042785eb1c49bbc1d07c0c3882ebc46293330fda96c96a06",
+          "2026-07-29": "32001f7157ffab83af1f9e15be97495d6caf198955438d87a28433c49ab28d2c",
+          "2026-07-30": "ffbf354b7400344f5b6f71847651c5e22af065088f6aff13425f5c4f52a8598a",
+          "2026-07-31": "2826f44b67f72501c851cbe5d0c1a0ddc507e950f15a8be64d7d882cba3a78f5"
+        },
+        "requests_sha256": "4700f4cb54307c6c2b15990d693100a99009374b937bd735b2c5c127b79e7495",
+        "unique_gate_target_requests": 302
+      },
+      "wear_eur_per_mwh_ac_throughput": 5.00579902153717,
+      "auction_cycle_checks": [
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.273777810217144
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.461277810217144
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 16.35705716732926
+        },
+        {
+          "delivery_day": "2026-07-01",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.863193718530685,
+          "remaining_mwh": 15.136806281469315,
+          "planned_mwh": 10.459657262555016
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.736121158802561
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.475168003491337
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.628433580381245
+        },
+        {
+          "delivery_day": "2026-07-02",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.484515039168297,
+          "remaining_mwh": 17.515484960831703,
+          "planned_mwh": 8.600283373005759
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.714044528977698
+        },
+        {
+          "delivery_day": "2026-07-03",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.4421467959939447,
+          "remaining_mwh": 17.557853204006054,
+          "planned_mwh": 5.278342544482665
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.591662059266989
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.212031708987222
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.478984380593051
+        },
+        {
+          "delivery_day": "2026-07-04",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.028601723384857,
+          "remaining_mwh": 17.971398276615144,
+          "planned_mwh": 10.437658735384696
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.590426519258449
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.04099534978497
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.695729311972137
+        },
+        {
+          "delivery_day": "2026-07-05",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.401565453603116,
+          "remaining_mwh": 17.598434546396884,
+          "planned_mwh": 8.735011899961393
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.584503387304423
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.359108719408539
+        },
+        {
+          "delivery_day": "2026-07-06",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.309753964549303,
+          "remaining_mwh": 16.6902460354507,
+          "planned_mwh": 8.234108719408537
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.657219188268606
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.059244525466362
+        },
+        {
+          "delivery_day": "2026-07-07",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.003894062902999,
+          "remaining_mwh": 17.996105937097,
+          "planned_mwh": 6.463628567869492
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.664518651063865
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.80864089983432
+        },
+        {
+          "delivery_day": "2026-07-08",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.5078511099815368,
+          "remaining_mwh": 18.492148890018463,
+          "planned_mwh": 8.01202027493718
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.529444450787289
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 6.421608719408539
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.984108719408539
+        },
+        {
+          "delivery_day": "2026-07-09",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.922949927389622,
+          "remaining_mwh": 17.077050072610376,
+          "planned_mwh": 7.151100459257788
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.496520695209504
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.359108719408539
+        },
+        {
+          "delivery_day": "2026-07-10",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.4971812651753416,
+          "remaining_mwh": 16.502818734824658,
+          "planned_mwh": 6.808157097778494
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.376212202127403
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 4.140066098568489
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.007277887307879
+        },
+        {
+          "delivery_day": "2026-07-11",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.474603453581182,
+          "remaining_mwh": 17.52539654641882,
+          "planned_mwh": 6.637808720489371
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.202145398862784
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.488506236765327
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.53668367714096
+        },
+        {
+          "delivery_day": "2026-07-12",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.496849373566503,
+          "remaining_mwh": 15.503150626433497,
+          "planned_mwh": 5.120212836994093
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 6.626800450760376
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.538295910109703
+        },
+        {
+          "delivery_day": "2026-07-13",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.25753067403697
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.931680707302628
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.02217997740212
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.257791167348648
+        },
+        {
+          "delivery_day": "2026-07-14",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.6578952950298758,
+          "remaining_mwh": 18.342104704970126,
+          "planned_mwh": 7.017030490870385
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.307356006315931
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.27694572989811
+        },
+        {
+          "delivery_day": "2026-07-15",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.41925527896732,
+          "remaining_mwh": 15.58074472103268,
+          "planned_mwh": 6.380358218341971
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.442322928353386
+        },
+        {
+          "delivery_day": "2026-07-16",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.645305921270723,
+          "remaining_mwh": 16.354694078729278,
+          "planned_mwh": 6.910607279298167
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.321244895204819
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.68235600631593
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.819994068145753
+        },
+        {
+          "delivery_day": "2026-07-17",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.0911745790616654,
+          "remaining_mwh": 16.908825420938335,
+          "planned_mwh": 7.606996238140665
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.396540641839929
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.171608719408539
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.012883902026573
+        },
+        {
+          "delivery_day": "2026-07-18",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 5.671385470842594,
+          "remaining_mwh": 14.328614529157406,
+          "planned_mwh": 3.412986522758092
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.274141437654968
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.972820986016865
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.046608719408539
+        },
+        {
+          "delivery_day": "2026-07-19",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 0.9295713746547691,
+          "remaining_mwh": 19.07042862534523,
+          "planned_mwh": 6.549415268613259
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.352838319683988
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.9450064253897725
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 12.474664537756748
+        },
+        {
+          "delivery_day": "2026-07-20",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 8.235593542854215,
+          "remaining_mwh": 11.764406457145785,
+          "planned_mwh": 7.069683177487596
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.307356006315931
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.194420210349808
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.800392009252565
+        },
+        {
+          "delivery_day": "2026-07-21",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.37223102851718,
+          "remaining_mwh": 15.62776897148282,
+          "planned_mwh": 3.877317083389312
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.470077209883278
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.609108719408539
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.944631329380822
+        },
+        {
+          "delivery_day": "2026-07-22",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 4.456420205102191,
+          "remaining_mwh": 15.54357979489781,
+          "planned_mwh": 5.197620358510178
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 5.661289711539864
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.938444821785511
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.697448148381884
+        },
+        {
+          "delivery_day": "2026-07-23",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.420182426836859,
+          "remaining_mwh": 16.57981757316314,
+          "planned_mwh": 6.298764528534707
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.609108719408539
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.935416168877676
+        },
+        {
+          "delivery_day": "2026-07-24",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 3.639944471189546,
+          "remaining_mwh": 16.360055528810456,
+          "planned_mwh": 5.409908608824042
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.664604655783001
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.057959325632453
+        },
+        {
+          "delivery_day": "2026-07-25",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 1.9545450840816865,
+          "remaining_mwh": 18.045454915918313,
+          "planned_mwh": 6.197206133541161
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.529003669507926
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.59973800570977
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 14.187185711761343
+        },
+        {
+          "delivery_day": "2026-07-26",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.8361991465878984,
+          "remaining_mwh": 17.163800853412102,
+          "planned_mwh": 9.448615530312086
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.090319462017842
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 14.540001844306815
+        },
+        {
+          "delivery_day": "2026-07-27",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 6.312373046494274,
+          "remaining_mwh": 13.687626953505726,
+          "planned_mwh": 9.305246724560874
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.48585428281736
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.56869875263732
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.370454367097908
+        },
+        {
+          "delivery_day": "2026-07-28",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 0.5533672267783841,
+          "remaining_mwh": 19.446632773221616,
+          "planned_mwh": 8.234108719408539
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.611936161191887
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.796608719408539
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 10.471522250672294
+        },
+        {
+          "delivery_day": "2026-07-29",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.631655904564261,
+          "remaining_mwh": 17.368344095435738,
+          "planned_mwh": 10.053634892609454
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 7.916666666666664
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 8.462584740839151
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.946462476384308
+        },
+        {
+          "delivery_day": "2026-07-30",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.213677991905906,
+          "remaining_mwh": 17.786322008094093,
+          "planned_mwh": 8.65231810205685
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "DA",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 9.799436161191887
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA1",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.916956562959072
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA2",
+          "used_at_boundary_mwh": 0.0,
+          "remaining_mwh": 20.0,
+          "planned_mwh": 11.250825050080776
+        },
+        {
+          "delivery_day": "2026-07-31",
+          "auction": "IDA3",
+          "used_at_boundary_mwh": 2.9184877217710006,
+          "remaining_mwh": 17.081512278229,
+          "planned_mwh": 9.024295901571673
+        }
+      ],
+      "retained_auction_plans": 0,
+      "advisory_inventory": {
+        "planning_horizon_policy": "legacy_remainder_of_day",
+        "terminal_soc_policy": "legacy_horizon_end",
+        "horizon_minutes": 120,
+        "attempted": 2973,
+        "solved": 2973,
+        "solved_with_target": 2973,
+        "solved_with_target_at_locked_boundary": 0,
+        "target_energy_mwh": 2.5,
+        "terminal_inventory_penalty_eur_per_mwh": 50.0
+      },
+      "xbid_records_sha256": "9747f9a573f3c33c7d805e3e1e6233bd8c4feaa5bd91fe0763d1c1101f6b2ca4",
+      "verified_advisory_forecasts": 2973,
+      "forecast_model": "four_cycle_tcn_core_029",
+      "ida3_planning": {
+        "active_decisions": 1170,
+        "active_decisions_with_nonzero_volume": 1170,
+        "eligible_decision_product_pairs": 56160,
+        "distinct_eligible_delivery_products": 1440,
+        "gross_mwh_across_decision_product_pairs": 63395.0131404085,
+        "maximum_gross_mwh_per_decision": 75.712,
+        "maximum_absolute_mwh_per_product": 1.6595,
+        "eligible_tradable_pairs": 0,
+        "gross_mwh_on_tradable_pairs": 0.0
+      },
+      "advisory_decisions": 2976,
+      "historical_legs_used": 1168,
+      "advisory_statuses": {
+        "optimal": 2973,
+        "no_open_products": 3
+      },
+      "auction_trades": 10272,
+      "initial_soc_mwh": 2.5,
+      "final_soc_mwh": 2.0,
+      "min_soc_mwh": 0.35,
+      "max_soc_mwh": 4.65,
+      "days_exceeding_2_efc": 0
+    }
+  },
+  "delivery_days": 31,
+  "chronos_common_inputs": {
+    "database_sha256": "c3733710785c744fe56f811b3b6535c4c7cacb98861808730f55bbd3c888f40f",
+    "identical_da_requests": 31,
+    "arms": [
+      "all_auctions",
+      "all_auctions_xbid_43",
+      "all_auctions_xbid_44",
+      "all_auctions_xbid_45"
+    ],
+    "matched_control": "all_auctions",
+    "identical_gate_target_requests": 302,
+    "matched_request_set_sha256": "4700f4cb54307c6c2b15990d693100a99009374b937bd735b2c5c127b79e7495"
+  },
+  "checks": [
+    "dispatch grid, common PV and settlement prices",
+    "battery state, POI, AC throughput wear and interval settlement",
+    "nominal AC and efficiency-adjusted internal equivalent full cycles from resolved charge and discharge",
+    "per-transaction marginal fee integration from gross volume by local submission month",
+    "auction plan throughput against remaining daily cycle budget at each solved boundary",
+    "signed trades, fee and position reconciliation by quarter and day",
+    "exact historical offer membership, phase timing, direction, lot sizing and single use",
+    "pre-decision binding positions, recoverable curtailment, signed requests and fills",
+    "physical advisory horizon, local midnight, inventory boundary and forecast soft-target cost"
+  ],
+  "reused_control": {
+    "arm": "all_auctions",
+    "source_run": "july_2026_all_day_6000efc_equal_weight",
+    "source_git_revision": "f1091ef4a2c71032fe7ae6e93088b850cd2f3393",
+    "prepared_sha256": "c0d370fca59a8f08f290d78db114fc29c07b5f8687ac3029cc9815793fe74625",
+    "input_fingerprint": "dcd2cec70efee0fc9ba398bbc1b0534ebef28256332adafb7f9b81e8e1991624",
+    "config_fingerprint": "abf266b943bf915fb60bbe39adbbe10dee08f59c46721dd2e652d7358eb76d16",
+    "files_sha256": {
+      "csv/accepted_trades.csv": "328b86b6aeb1057725a71be240a736a6fb5eac171dbb794ff54fc0a3e8e5b796",
+      "csv/daily_kpis.csv": "b4aff1455575519856f427db47e83d06719ab4b2d07a43a4624c6a8f75e5467e",
+      "csv/expected_dispatch_plans.csv": "ef86ebcb0b3b7f20c15eeabe9ed123cabfa345cd7dadbed28f5aca259a242a90",
+      "csv/pv_forecast_inputs.csv": "eb3e4d7f8b575fee4696ea9bd117d1343856bc72f8c0ea72203beaf58d83f3b8",
+      "csv/pv_power_allocation.csv": "a5494a11785223989e664ccab0ab864d38d8699e88a76f8ec315342fcc340a3f",
+      "csv/realized_dispatch.csv": "a74ba5c0db4d13d89d89ee42d8548917f3656f92845ff78cae918f70b506a2c8",
+      "csv/revenue_energy_daily.csv": "40a37c4f6a222f5d14e341f714847b4f8a304f11311115a6c5a521a0525e56c2",
+      "csv/revenue_energy_monthly.csv": "d6c44ddc46348b668dfc20a75695f774033af81c78172545e3cb85626ce535e4",
+      "csv/state_projections.csv": "2fb854d5d187276dcf75aab7826598baed300e6ee908bb1e811f84009d683df1",
+      "json/accepted_trades.json": "c808760105d715987329439b156293b80ba5c3e825d127f47d225aded8dbd12f",
+      "json/checkpoint.json": "48a7e6082f4fce282a407c36698516cf1c5869072e1f96db699cfe5e6133009f",
+      "json/event_trace.json": "3c33793ecf2e35f99ecbb983662246d9cd2adcb35ab0fbf34cd49513686e8a8c",
+      "json/kpis.json": "3a68f5a685ecd5a233729b88791dcf7554ddd41da8ba719cd014e8722cf54ce3",
+      "json/manifest.json": "ca435c3afbb5cce608fe98e078c28c77e6a7754367e110c39a4a68f47b4a9646",
+      "json/optimization_attempts.json": "1455dfb9601ea5b46c9af421219f0cce497f903f3d64e18f85b58c48338c43a7",
+      "json/optimization_timing.json": "128e20fbd16777542bab13462386d06c4eda949d25cda5a5bb5e8c81b5deb690",
+      "json/price_publications.json": "b5acd4dba4f188681b0865e2e3af0b242f022257d980cbf0417c2cb3a7657cf9",
+      "json/replay_identity.json": "d6a8175e2b024e042d225c00634de6d1293d262e738dc29c7bb5acaeaaca5a4b",
+      "json/solves.json": "1455dfb9601ea5b46c9af421219f0cce497f903f3d64e18f85b58c48338c43a7",
+      "json/state_projections.json": "e9f338a0635275c33e497c3309398eedbcc4074429d3920c167fab957cf7a13b",
+      "json/study_config.json": "7e5cd3bdebfd8cfda094b4b32198ea74be307bc5da0e3e64d1dfdee3952017c6"
+    },
+    "verified_file_count": 21
+  }
+}

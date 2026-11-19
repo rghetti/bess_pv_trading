@@ -125,6 +125,8 @@ The archived July comparison used the same pack price and a reference of 2,500 c
 
 **Realized dispatch.** At delivery the greedy tracker works from the binding grid target, the effective realized PV, the retained commands and the actual SOC. It first releases scheduled curtailment when needed, selects feasible battery power to close the remaining tracking error, and curtails excess PV beyond the ability to charge. Where possible it reduces discharge or increases charge to recover curtailed PV while preserving grid flow. The battery energy update and connection protections apply to that dispatched outcome. The MPC setpoints supply the forecast calculation only. [Realized control](../src/simulation/replay.py)
 
+The equal-weight all-day study sets $w_j=1$ for every forecast quarter, including the first one after the projected current quarter. Each MWh of absolute forecast imbalance therefore costs €500 in any quarter. The first-quarter priority is the only change to the advisory objective relative to the all-day K25 study. Both use the same throughput charge and the same 50% SOC valuation at the end of each solve. [Equal-weight configuration](../configs/research/xbid_farm910_july_all_day_equal_weight.yaml)
+
 ## Auction gates and the provisional IDA3 order
 
 For delivery day $D$, the study issues auction submissions 15 minutes before the formal gate. Signed quantities become binding at the study submission time under its guaranteed auction-fill assumption. Clearing prices and auction cash enter the ledger on publication. At each participating gate the farm reoptimizes available auction decisions, carrying forward its own physical SOC and binding positions, including earlier XBID fills. Forecasts of later auction decisions can change. A canceled gate is skipped. The historical July inputs identify the July 13 IDA3 and July 16 IDA1 cancellations. [Auction engine](../src/simulation/continuous.py) · [Configured auction calendar](../configs/standard.yaml)
@@ -273,3 +275,5 @@ For the all-day adviser with the same wear rate, select its archived horizon and
 ```bash
 python scripts/run_xbid_participation.py --config configs/research/xbid_farm910_july_all_day.yaml --data-root "$DATA_ROOT" --comparison matched --workers 8 --run
 ```
+
+To reproduce the equal-weight comparison, use `configs/research/xbid_farm910_july_all_day_equal_weight.yaml` with the same command. For farm 910 in July, removing the first-quarter premium reduced median four-auction XBID profit by €232.86 and absolute imbalance by 2.15 MWh relative to K25. Against four auctions alone, the equal-weight adviser gained €1,386.44 and avoided 67.54 MWh of absolute imbalance. [July results and matched-seed comparisons](results/xbid_farm910_july_2026_all_day_6000efc_equal_weight/summary.md)

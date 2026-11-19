@@ -79,9 +79,11 @@ def read_study(root, control):
     return monthly, daily, audit, manifest, preflight
 
 
-def summary(out, monthly, audits, preflight, execution, policy, horizon_result):
+def summary(out, monthly, audits, preflight, execution, policy, comparison_result, equal_weight=False):
     pv = monthly.pv_mwh.iloc[0]
     horizon_name = "All-day physical planning" if policy == ALL_DAY else "Two-hour physical planning"
+    if equal_weight:
+        horizon_name += " with equal interval weights"
     lines = [f"# Farm 910 · July 2026 · {horizon_name} with continuous trading in NORD", "",
         f"The curated July series contains {pv:,.2f} MWh of PV generation across 2,976 quarters. "
         "Each comparison adds simulated XBID corrections to the same auction strategy. "
@@ -104,6 +106,8 @@ def summary(out, monthly, audits, preflight, execution, policy, horizon_result):
         outcomes.append(f"With {NAMES[control]}, XBID {'raised' if dp >= 0 else 'lowered'} median operating profit by "
                         f"€{abs(dp):,.2f} and {'raised' if di >= 0 else 'lowered'} median absolute imbalance by {abs(di):,.2f} MWh.")
     lines[4:4] = [" ".join(outcomes), ""]
+    if equal_weight:
+        lines[4:4] = ["Every future 15-minute delivery interval carries the same €500/MWh penalty for absolute forecast imbalance in the adviser, including the first interval after the locked current quarter.", ""]
     lines.extend(["", "Medians are calculated separately for each metric over execution seeds 43, 44 and 45. "
         "Percentage changes in this table use the corresponding no-XBID control as denominator.",
         "", "## Monthly outcomes", "",
@@ -164,7 +168,7 @@ def summary(out, monthly, audits, preflight, execution, policy, horizon_result):
         "", "Auction plans have a 40% midnight minimum and a daily limit of two AC EFC. The advisory target is a planning cost and does not enter realized profit.",
         "", *inventory_notes(audits, execution["advisory_outcomes"]),
         "", *advisory_notes(execution["advisory_outcomes"]),
-        "", *(horizon_result or []),
+        "", *(comparison_result or []),
         "## Historical inputs and interpretation", "",
         f"Curated PV uses {pv_counts['metered_ac']:,} metered quarters, {pv_counts['monthly_night_zero']:,} nighttime zeros and {estimated:,} modeled quarters. "
         "Decisions use the latest released deterministic weather issue and reviewed farm PV model. Auction decisions use gate-specific Chronos-2 median forecasts. "
@@ -172,7 +176,8 @@ def summary(out, monthly, audits, preflight, execution, policy, horizon_result):
         "", "The fill proxy draws accepted opposite-side award legs from the preceding hour of the open session for the same NORD product. "
         "A selected leg is retired after its first use, including any unused volume. Historical awards provide a reference for transaction prices and sizes. "
         "Live order availability, queue priority, bid–ask depth and price impact are unobserved. The three seeds describe sensitivity to this fill proxy in one realized month.",
-        "", ("The original all-day July replay used the same horizon and terminal inventory rule with a higher wear coefficient."
+        "", ("The original all-day July replay used the same horizon and terminal inventory rule with a higher wear coefficient and a higher first-interval imbalance weight."
+             if equal_weight else "The original all-day July replay used the same horizon and terminal inventory rule with a higher wear coefficient."
              if policy == ALL_DAY else "The original all-day July replay used a higher wear coefficient. Comparing its outcomes to this two-hour study changes inventory valuation, look-ahead and wear pricing."),
         "", execution["description"] + " The provenance record gives the raw audit paths, source revisions and file hashes for both matched comparisons.",
         "", "[Monthly metrics](monthly_metrics.csv) · [Daily metrics](daily_metrics.csv) · [Monthly paired differences](paired_monthly_deltas.csv) · [Daily paired differences](paired_daily_deltas.csv) · [Seed ranges](seed_summary.csv)",
@@ -348,8 +353,8 @@ def compare_forecast_inputs(current_root, previous_root, current_preflight, prev
             "two_hour_input_fingerprint":previous_preflight["input_fingerprint"]}
 
 
-def cross_horizon(reference, roots, monthly, daily, audits, preflights):
-    """Compare the same seed and auction access with the audited two-hour physical adviser."""
+def compare_reference(reference, roots, monthly, daily, audits, preflights, weighting):
+    """Compare the same seed and auction access with the audited reference policy."""
     saved = read_json(reference / "provenance.json")
     previous = pd.read_csv(reference / "monthly_metrics.csv", index_col="arm")
     previous_days = pd.read_csv(reference / "daily_metrics.csv").set_index(["arm", "delivery_day"])
@@ -357,15 +362,40 @@ def cross_horizon(reference, roots, monthly, daily, audits, preflights):
     pd.testing.assert_series_equal(daily.matched_control.sort_index(), previous_days.matched_control.sort_index())
     checked_configs = []
     control_differences = {}
+    control_dispatch_hashes = {}
     previous_root = roots[0].parent / saved["da_only"]["source_run"]
-    overlap = compare_forecast_inputs(roots[0], previous_root, preflights[0], saved["da_only"]["preflight"])
+    if weighting:
+        prior_preflight = saved["da_only"]["preflight"]
+        require(prior_preflight["input_fingerprint"] == preflights[0]["input_fingerprint"],
+                "Changing interval weights also changed the frozen input records")
+        fingerprints = []
+        for raw in (roots[0], previous_root):
+            with (raw / "json/input_provenance.json").open("rb") as stream:
+                fingerprints.append(hashlib.file_digest(stream, "sha256").hexdigest())
+        require(fingerprints[0] == fingerprints[1], "Prepared input and forecast provenance differs from K25")
+        overlap = {"shared_input_fingerprint":prior_preflight["input_fingerprint"], "input_provenance_sha256":fingerprints[0]}
+        previous_name, current_name = "K25", "Equal weight"
+        file_prefix, direction = "cross_weight", "equal_weight_minus_k25"
+        description = ("The all-day horizon, 50% soft inventory target at its endpoint, 6,000-cycle wear calibration, "
+            "two-hour trading window and frozen inputs are shared. The equal-weight adviser values absolute forecast imbalance "
+            "at €500/MWh in every future delivery interval. K25 charges €12,500/MWh in the first modeled interval, immediately "
+            "after the locked current quarter, and €500/MWh in every later interval. These penalties guide planning and do not enter realized cash.")
+    else:
+        overlap = compare_forecast_inputs(roots[0], previous_root, preflights[0], saved["da_only"]["preflight"])
+        previous_name, current_name = "Two-hour", "All-day"
+        file_prefix, direction = "cross_horizon", "all_day_minus_two_hour"
+        description = ("Both runs use the same 6,000-cycle wear calibration, commercial trading window, PV and market inputs. "
+            "The all-day adviser extends physical look-ahead and moves the soft inventory target to each plan’s final boundary. "
+            f"The two forecasts used the same weather issues at all {overlap['cutoffs']:,} cutoffs. All weather and PV values matched "
+            f"on {overlap['identical_shared_delivery_rows']:,} shared cutoff–delivery rows. The all-day preparation included "
+            f"{overlap['only_all_day_rows']:,} additional forecast rows.")
     for control, root, audit, pre, prefix in zip(CONTROLS, roots, audits, preflights, ("da","four_auction")):
         old = saved[control]
         old_audit = read_json(reference / f"{prefix}_audit.json")
-        require(old["manifest"]["status"] == "complete" and old_audit["status"] == "passed", "Incomplete two-hour reference")
+        require(old["manifest"]["status"] == "complete" and old_audit["status"] == "passed", "Incomplete reference study")
         for key in ("xbid_fingerprint", "pv_source_counts", "days", "model", "cancellations"):
-            require(old["preflight"][key] == pre[key], "Cross-horizon input difference in " + key)
-        require(old_audit["chronos_common_inputs"] == audit["chronos_common_inputs"], "Cross-horizon Chronos forecast inputs differ")
+            require(old["preflight"][key] == pre[key], "Reference input difference in " + key)
+        require(old_audit["chronos_common_inputs"] == audit["chronos_common_inputs"], "Reference Chronos forecast inputs differ")
         dispatch_fields = ["start", "net_profit_eur", "imbalance_mwh", "curtailment_mw", "degradation_eur",
                            "pv_ac_mw", "energy_end_mwh"]
         ledger = Path("runs") / control / "csv/realized_dispatch.csv"
@@ -373,37 +403,46 @@ def cross_horizon(reference, roots, monthly, daily, audits, preflights):
                        for folder in (root, root.parent / old["source_run"]))
         require(left.index.equals(right.index), "Different quarter-hour control grids")
         control_differences[control] = (left-right).abs().max().to_dict()
+        if weighting:
+            checksums = {}
+            for name, folder in ((current_name,root), (previous_name,root.parent / old["source_run"])):
+                with (folder / ledger).open("rb") as stream:
+                    checksums[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+            control_dispatch_hashes[control] = checksums
         for arm in [control, *seed_arms(control)]:
             cfg = read_json(root / "arm_configs" / f"{arm}.json")
             require(cfg["battery"] == old["battery"] and cfg["degradation"] == old["degradation"],
-                    "Different cross-horizon battery or degradation inputs")
+                    "Different battery or degradation inputs")
             if arm != control:
                 inv = old_audit["arms"][arm]["advisory_inventory"]
-                require((inv["planning_horizon_policy"], inv["terminal_soc_policy"]) == SHORT
-                        and inv["horizon_minutes"] == 120, "Expected two-hour physical reference")
+                require((inv["planning_horizon_policy"], inv["terminal_soc_policy"]) == (ALL_DAY if weighting else SHORT)
+                        and inv["horizon_minutes"] == 120, "Wrong horizon in the reference study")
             raw = root.parent / old["source_run"] / "arm_configs" / f"{arm}.json"
             require(hashlib.sha256(raw.read_bytes()).hexdigest() == old["report_sha256"][f"arm_configs/{arm}.json"],
-                    "Two-hour arm configuration differs from its audited snapshot")
+                    "Reference configuration differs from its audited snapshot")
             prior = read_json(raw)
-            for settings in (prior, cfg):
+            for settings, expected_weight in ((prior, 25), (cfg, 1)):
                 settings["continuous_optimization"].pop("run_id")
-                settings["xbid"].pop("planning_horizon_policy")
-                settings["xbid"].pop("terminal_soc_policy")
-            require(prior == cfg, "Unexpected cross-horizon configuration difference for " + arm)
+                if weighting:
+                    mpc = settings["realtime_mpc"]
+                    require(mpc["planning_objective"] == "imbalance_and_costs" and
+                            mpc["planning_imbalance_penalty_eur_per_mwh"] == 500, "Wrong imbalance planning objective")
+                    priority, factor = mpc.pop("first_interval_priority"), mpc.pop("first_interval_weight")
+                    allowed = ("weighted",) if expected_weight == 25 else ("none", "weighted")
+                    require(priority in allowed and factor == expected_weight, "Unexpected first-interval weighting in " + arm)
+                else:
+                    settings["xbid"].pop("planning_horizon_policy")
+                    settings["xbid"].pop("terminal_soc_policy")
+            require(prior == cfg, "Unexpected configuration difference for " + arm)
             checked_configs.append(arm)
     delta = monthly.drop(columns="matched_control").sub(previous.drop(columns="matched_control"))
     delta_days = daily.drop(columns="matched_control").sub(previous_days.drop(columns="matched_control"))
-    require(np.allclose(delta.pv_mwh, 0) and np.allclose(delta_days.pv_mwh, 0), "Cross-horizon realized PV differs")
+    require(np.allclose(delta.pv_mwh, 0) and np.allclose(delta_days.pv_mwh, 0), "Realized PV differs from the reference")
     delta["matched_control"] = monthly.matched_control
     delta_days["matched_control"] = daily.matched_control
-    lines = ["## Same-wear comparison with the two-hour physical plan", "",
-        "Both runs use the same 6,000-cycle wear calibration, commercial trading window, PV and market inputs. "
-        "The all-day adviser extends physical look-ahead and moves the soft inventory target to each plan’s final boundary. "
-        "The differences measure the joint effect of those changes. Each row compares the same auction access and execution seeds.",
-        "", f"The two forecasts used the same weather issues at all {overlap['cutoffs']:,} cutoffs. The weather and PV values matched exactly on "
-        f"{overlap['identical_shared_delivery_rows']:,} shared cutoff–delivery rows. The all-day preparation included "
-        f"{overlap['only_all_day_rows']:,} extra rows for its longer horizon.",
-        "", "| Auction strategy with XBID | Two-hour median profit (€) | All-day median profit (€) | Profit change (€) | Two-hour median absolute imbalance (MWh) | All-day median absolute imbalance (MWh) | Imbalance change (MWh) | Curtailment change (MWh) |",
+    title = "Equal interval weights compared with K25" if weighting else "Same-wear comparison with the two-hour physical plan"
+    lines = ["## " + title, "", description,
+        "", f"| Auction strategy with XBID | {previous_name} median profit (€) | {current_name} median profit (€) | Profit change (€) | {previous_name} median absolute imbalance (MWh) | {current_name} median absolute imbalance (MWh) | Imbalance change (MWh) | Curtailment change (MWh) |",
         "|---|---:|---:|---:|---:|---:|---:|---:|"]
     for control in CONTROLS:
         names = seed_arms(control)
@@ -412,19 +451,32 @@ def cross_horizon(reference, roots, monthly, daily, audits, preflights):
         val = after-before
         lines.append(f"| {NAMES[control]} | {before.net_profit_eur:,.2f} | {after.net_profit_eur:,.2f} | {val.net_profit_eur:+,.2f} | "
                      f"{before.abs_imbalance_mwh:,.2f} | {after.abs_imbalance_mwh:,.2f} | {val.abs_imbalance_mwh:+,.2f} | {val.curtailment_mwh:+,.2f} |")
+    if weighting:
+        lines.extend(["", "Equal weight minus K25 for each execution seed is shown below.", "",
+            "| Auction strategy with XBID | Seed | Profit change (€) | Absolute imbalance change (MWh) | Curtailment change (MWh) | Throughput change (MWh) |",
+            "|---|---:|---:|---:|---:|---:|"])
+        for control in CONTROLS:
+            for arm in seed_arms(control):
+                r = delta.loc[arm]
+                lines.append(f"| {NAMES[control]} | {arm[-2:]} | {r.net_profit_eur:+,.2f} | {r.abs_imbalance_mwh:+,.3f} | "
+                             f"{r.curtailment_mwh:+,.3f} | {r.throughput_mwh:+,.3f} |")
     control_changes = delta.loc[list(CONTROLS), ["net_profit_eur","abs_imbalance_mwh","curtailment_mwh"]]
     if np.allclose(control_changes, 0, rtol=0, atol=1e-5):
         lines.extend(["", "The two auction-only controls reproduced the same profit, absolute imbalance and curtailment in both runs."])
-    lines.extend(["", "Table changes are differences between the two sets of three-seed medians. The CSVs give the all-day result minus the two-hour result for each individual strategy and seed.",
-        "", "[Monthly cross-horizon differences](cross_horizon_monthly_deltas.csv) · [Daily cross-horizon differences](cross_horizon_daily_deltas.csv)", ""])
+    lines.extend(["", f"Table changes are differences between the two sets of three-seed medians. The CSVs give {current_name} minus {previous_name} by strategy and individual seed.",
+        "", f"[Monthly paired reference differences]({file_prefix}_monthly_deltas.csv) · [Daily paired reference differences]({file_prefix}_daily_deltas.csv)", ""])
     files = ("monthly_metrics.csv", "daily_metrics.csv", "da_audit.json", "four_auction_audit.json", "provenance.json")
     proof = {"reference_report":reference.name, "reference_input_sha256":{p:hashlib.sha256((reference/p).read_bytes()).hexdigest() for p in files},
              "matched_resolved_arm_configs":checked_configs, "forecast_comparison":overlap,
-             "maximum_absolute_control_interval_differences":control_differences, "direction":"all_day_minus_two_hour"}
+             "maximum_absolute_control_interval_differences":control_differences, "direction":direction}
+    if weighting:
+        proof["imbalance_penalty_eur_per_mwh"] = {"equal_weight":{"first_future":500.0,"remaining":500.0},
+                                                  "k25":{"first_future":12500.0,"remaining":500.0}}
+        proof["control_dispatch_sha256"] = control_dispatch_hashes
     return delta, delta_days, lines, proof
 
 
-def combine(da_root, all_root, out, initial_workers=None, compare_two_hour=None):
+def combine(da_root, all_root, out, initial_workers=None, compare_two_hour=None, compare_weighted=None):
     roots = (da_root, all_root)
     monthly, daily, audits, manifests, preflights = zip(*(read_study(root, ctrl) for root, ctrl in zip(roots, CONTROLS)))
     require(manifests[0]["identity"] == manifests[1]["identity"], "Inputs, shared configuration or simulation code differ")
@@ -469,9 +521,10 @@ def combine(da_root, all_root, out, initial_workers=None, compare_two_hour=None)
     execution["same_product_fills"] = {arm:same_product_fills(root, arm) for control, root in zip(CONTROLS, roots)
                                        for arm in seed_arms(control)}
     cross = None
-    if compare_two_hour is not None:
-        require(policy == ALL_DAY, "Expected all-day configuration for comparison with the two-hour physical adviser")
-        cross = cross_horizon(compare_two_hour, roots, merged, merged_days, audits, preflights)
+    reference = compare_weighted or compare_two_hour
+    if reference is not None:
+        require(policy == ALL_DAY, "Expected all-day configuration for this reference comparison")
+        cross = compare_reference(reference, roots, merged, merged_days, audits, preflights, compare_weighted is not None)
     out.mkdir(parents=True, exist_ok=True)
     merged.to_csv(out / "monthly_metrics.csv")
     merged_days.to_csv(out / "daily_metrics.csv")
@@ -480,9 +533,10 @@ def combine(da_root, all_root, out, initial_workers=None, compare_two_hour=None)
     pd.concat(spreads).to_csv(out / "seed_summary.csv", index=False)
     source = {"execution_history":execution}
     if cross:
-        cross[0].to_csv(out / "cross_horizon_monthly_deltas.csv")
-        cross[1].to_csv(out / "cross_horizon_daily_deltas.csv")
-        source["same_wear_horizon_comparison"] = cross[3]
+        prefix = "cross_weight" if compare_weighted is not None else "cross_horizon"
+        cross[0].to_csv(out / f"{prefix}_monthly_deltas.csv")
+        cross[1].to_csv(out / f"{prefix}_daily_deltas.csv")
+        source["interval_weight_comparison" if compare_weighted is not None else "same_wear_horizon_comparison"] = cross[3]
     for root, control, prefix, manifest, pre in zip(roots, CONTROLS, ("da", "four_auction"), manifests, preflights):
         shutil.copyfile(root / "independent_audit.json", out / f"{prefix}_audit.json")
         shutil.copyfile(root / "daily_comparison.png", out / f"{prefix}_comparison.png")
@@ -495,7 +549,7 @@ def combine(da_root, all_root, out, initial_workers=None, compare_two_hour=None)
                            "battery":config["battery"], "degradation":config["degradation"],
                            "report_sha256":{p:hashlib.sha256((root / p).read_bytes()).hexdigest() for p in files}}
     (out / "provenance.json").write_text(json.dumps(source, indent=2) + "\n")
-    summary(out, merged, audits, preflights[0], execution, policy, cross[2] if cross else None)
+    summary(out, merged, audits, preflights[0], execution, policy, cross[2] if cross else None, compare_weighted is not None)
 
 
 if __name__ == "__main__":
@@ -504,6 +558,8 @@ if __name__ == "__main__":
     parser.add_argument("all_auctions_root", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--initial-workers", type=int, help="Annotate and verify the recorded July worker-pool restart")
-    parser.add_argument("--compare-two-hour", type=Path, help="Portable two-hour/6,000-EFC reference for matched differences")
+    reference = parser.add_mutually_exclusive_group()
+    reference.add_argument("--compare-two-hour", type=Path, help="Portable two-hour/6,000-EFC reference for matched differences")
+    reference.add_argument("--compare-weighted", type=Path, help="Portable all-day K25/6,000-EFC reference for matched differences")
     args = parser.parse_args()
-    combine(args.da_root, args.all_auctions_root, args.output, args.initial_workers, args.compare_two_hour)
+    combine(args.da_root, args.all_auctions_root, args.output, args.initial_workers, args.compare_two_hour, args.compare_weighted)
