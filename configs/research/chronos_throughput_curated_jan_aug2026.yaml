@@ -13,8 +13,8 @@ continuous_optimization:
   context_end_date: '2026-08-17'
   ida3_next_day_horizon: false
   pin_tracker_forecast_replacement: true
-  terminal_soc_scope: final_replay_day
-  # Apply the configured 40% target only at the end of the full replay.
+  terminal_soc_scope: each_delivery_day
+  # Enforce the configured minimum at each local midnight.
   terminal_soc_percent_by_month: {}
   checkpoint_enabled: true
   validation_diagnostics: failures_only
@@ -33,8 +33,8 @@ continuous_optimization:
   ida3_enforce_intermediate_soc: false
 state:
   initial_soc_percent: 50.0
-  terminal_soc_percent: 40.0
-  terminal_soc_min_percent: null
+  terminal_soc_percent: null
+  terminal_soc_min_percent: 40.0
   initial_soc_basis: available_capacity
   terminal_soc_basis: available_capacity
 solver:
