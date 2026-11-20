@@ -1,0 +1,99 @@
+"""Plot audited period totals with best-price execution for the four-auction XBID case."""
+import argparse
+import json
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.ticker import StrMethodFormatter
+import numpy as np
+import pandas as pd
+
+from plot_xbid_multifarm import STRATEGIES
+
+
+def load_periods(report, repricing):
+    """Join the counterfactual to its exact farm and seed before calculating medians."""
+    audit = json.loads((report / "audit.json").read_text())
+    if audit["status"] != "passed":
+        raise ValueError("The original run must have passed its audit")
+    period = pd.read_csv(report / "study_period_metrics.csv")
+    best = pd.read_csv(repricing)
+    best["farm"] = best.farm.str.removeprefix("farm_").astype(int)
+    key = ["farm", "arm"]
+    target = period.arm.str.startswith("all_auctions_xbid_")
+    expected = period.loc[target].set_index(key).sort_index()
+    matched = best[best.arm.str.startswith("all_auctions_xbid_")].set_index(key).sort_index()
+    pd.testing.assert_index_equal(expected.index, matched.index)
+    for baseline, archived in [("profit_random", "net_profit_eur"), ("abs_imbalance_random", "abs_imbalance_mwh"),
+                               ("gross_random", "filled_mwh")]:
+        np.testing.assert_allclose(matched[baseline], expected[archived], rtol=0, atol=1e-5)
+
+    period = period.set_index(key)
+    period.loc[matched.index, "net_profit_eur"] = matched.profit_best
+    period.loc[matched.index, "abs_imbalance_mwh"] = matched.abs_imbalance_best
+    period = period.reset_index()
+    period["strategy"] = period.arm.str.replace(r"_xbid_\d+$", "_xbid", regex=True)
+    columns = ["net_profit_eur", "abs_imbalance_mwh", "curtailment_mwh", "wear_eur"]
+    return period.groupby(["farm", "strategy"])[columns].median(), audit
+
+
+def publish(report, repricing, dest):
+    period, audit = load_periods(report, repricing)
+    dest.mkdir(parents=True, exist_ok=True)
+    lines = ["# Four-farm K25 period comparisons with best-price XBID execution",
+             "", f"{audit['start_date']} through {audit['end_date']}, Italian NORD.",
+             "", "The fourth column reprices the recorded four-auction XBID requests using the highest eligible bids for sales and the lowest eligible asks for purchases. It uses full eligible depth for up to one hour. Profit and absolute imbalance use the resulting fills and settlement. Curtailment and wear come from the original fixed dispatch. DA + XBID uses the original random matcher. XBID values are medians across seeds 43, 44 and 45, calculated after summing over the full period.",
+             "", "| Farm | PV AC (MW) | Battery (MWh) | Max discharge (MW) | Four auctions + XBID profit after wear (€) | Absolute imbalance (MWh) |",
+             "|---|---:|---:|---:|---:|---:|"]
+    descriptions = []
+    data = []
+    for farm, block in period.groupby(level="farm"):
+        config = json.loads((report.parent / f"farm_{farm}" / "json/study_config.json").read_text())
+        pv = config["farms"][str(farm)]["ac_capacity_kw"] / 1000
+        battery = config["battery"]
+        capacity, output = battery["capacity_mwh"], battery["max_power_mw"]
+        totals = block.droplevel("farm").loc[list(STRATEGIES)].copy()
+        totals["profit_per_mw"] = totals.net_profit_eur / pv
+        for strategy, values in totals.iterrows():
+            data.append(dict(farm=farm, strategy=strategy, pv_ac_mw=pv, battery_mwh=capacity,
+                             max_battery_discharge_mw=output, **values.to_dict()))
+        caption = f"Installed PV {pv:g} MW AC  ·  Battery {capacity:g} MWh  ·  Maximum battery discharge {output:g} MW"
+        metrics = [("curtailment_mwh", "Curtailed PV (MWh)"), ("wear_eur", "Battery wear (€)"),
+                   ("abs_imbalance_mwh", "Absolute imbalance (MWh)"), ("profit_per_mw", "Profit after wear (€/MW of installed PV)")]
+        fig, axes = plt.subplots(2, 2, figsize=(13, 8))
+        pos = np.arange(4)
+        for ax, (metric, title) in zip(axes.flat, metrics):
+            bars = ax.bar(pos, totals[metric], color=[s[1] for s in STRATEGIES.values()], width=.64)
+            ax.set_title(title, loc="left", fontsize=12, fontweight="semibold")
+            ax.set_xticks(pos, ["DA", "DA + XBID\nrandom", "Four auctions", "Four auctions + XBID\nbest price"])
+            ax.tick_params(axis="both", length=0, pad=6)
+            ax.spines[["top", "right", "left"]].set_visible(False)
+            ax.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
+            ax.set_axisbelow(True)
+            ax.grid(axis="y", color="#dddddd", lw=.7)
+            ax.margins(y=.18)
+            ax.bar_label(bars, labels=[f"{x:,.1f}" if metric.endswith("mwh") else f"{x:,.0f}" for x in totals[metric]],
+                         padding=3, fontsize=9)
+        fig.suptitle(f"Farm {farm} · Trading outcomes, 1 Jan–17 Aug 2026", fontsize=17, y=.98)
+        fig.text(.5,.078,caption,ha="center",fontsize=11)
+        fig.text(.5,.039,"Best price until filled uses archived requests and fixed dispatch. Profit includes repriced fills and settlement.",ha="center",fontsize=10)
+        fig.subplots_adjust(left=.075,right=.985,top=.90,bottom=.19,wspace=.22,hspace=.49)
+        image = f"farm_{farm}_period_comparison.png"
+        fig.savefig(dest / image, dpi=160)
+        plt.close(fig)
+        best = totals.loc["all_auctions_xbid"]
+        lines.append(f"| {farm} | {pv:g} | {capacity:g} | {output:g} | {best.net_profit_eur:,.2f} | {best.abs_imbalance_mwh:,.2f} |")
+        descriptions.extend(["", f"## Farm {farm}", "", caption, "", f"![Farm {farm} results]({image})"])
+    (dest / "summary.md").write_text("\n".join(lines + descriptions) + "\n")
+    pd.DataFrame(data).to_csv(dest / "plotted_values.csv", index=False)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("repricing", type=Path)
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    publish(args.report, args.repricing, args.destination)
