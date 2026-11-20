@@ -103,3 +103,42 @@ def test_tracker_order_uses_signed_integer_choice_and_directional_budget():
     check_requests(req,fills,decisions,dispatch,auction,config)
     with pytest.raises(ValueError,match="directional capacity"):
         check_requests(req.assign(available_buy_lots=1),fills,decisions,dispatch,auction,config)
+
+
+def test_short_reference_period_recomputes_ratios_terminal_inventory_and_matched_seed():
+    from scripts.report_xbid_tracker_benchmark import reference_period
+    rows = []
+    for arm, profit in (("da_only",10.),("da_xbid_43",12.)):
+        for day, pv, amt, soc in (("2026-07-01",1.,0.,33.),("2026-07-02",9.,2.,45.),("2026-07-03",99.,90.,95.)):
+            rows.append(dict(arm=arm, delivery_day=day, pv_mwh=pv, abs_imbalance_mwh=amt, curtailment_mwh=amt/2,
+                actual_efc=.5, actual_internal_efc=.4, throughput_mwh=5., closing_soc_pct=soc, wear_eur=25.,
+                net_profit_eur=profit, auction_cash_eur=20., xbid_cash_eur=0., imbalance_cash_eur=-10.,
+                fees_eur=0., requested_mwh=0., filled_mwh=0.))
+    archive = pd.DataFrame(rows).set_index(["arm","delivery_day"])
+    days = ["2026-07-01","2026-07-02"]
+    period, daily = reference_period(archive,days)
+    assert len(daily) == 4 and list(period.days_observed) == [2,2]
+    assert period.at["da_xbid_43","net_profit_eur"] == 24.
+    assert period.at["da_xbid_43","delta_net_profit_eur"] == 4.
+    assert period.at["da_xbid_43","curtailment_pct_pv"] == 10.
+    assert period.at["da_xbid_43","terminal_soc_pct"] == 45.
+    assert period.at["da_xbid_43","actual_internal_efc"] == .8
+    with pytest.raises(ValueError,match="exact scored delivery days"):
+        reference_period(archive.drop(("da_xbid_43",days[0])),days)
+
+
+def test_receipt_must_match_scored_preparation_before_checkpoint_is_trusted(tmp_path):
+    import json
+    from scripts.report_xbid_tracker_benchmark import check_continuation
+
+    arm = "da_xbid_43"
+    pre = {"days":["2026-07-01"],"prepared_sha256":"native","config_fingerprint":"cfg",
+           "input_fingerprint":"input","xbid_fingerprint":"xbid"}
+    receipt = {"arms":{arm:{}}, "origin":{"target_run":tmp_path.name,"target_days":pre["days"],
+               "target_prepared_sha256":"stale","target_config_fingerprint":"cfg","target_input_fingerprint":"input",
+               "target_market_fingerprint":"xbid"}}
+    (tmp_path/"runs").mkdir()
+    for base in (tmp_path,tmp_path/"runs"):
+        (base/"checkpoint_continuation.json").write_text(json.dumps(receipt))
+    with pytest.raises(ValueError,match="receipt differs"):
+        check_continuation(tmp_path,pre,[arm])

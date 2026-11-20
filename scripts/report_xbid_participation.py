@@ -534,7 +534,7 @@ def check_market_prices(config, dispatch, auctions):
               "Auction prices differ from the pinned GME products for " + name)
 
 
-def check_chronos_prices(root, arm, config, auctions, provider=None):
+def check_chronos_prices(root, arm, config, auctions, provider=None, *, delivery_days=None):
     """Cross-check every attempted auction's information set with the pinned model database."""
     if provider is None:
         provider = json.loads((root / "json/input_provenance.json").read_text())["energy_price_forecasts"]
@@ -562,6 +562,8 @@ def check_chronos_prices(root, arm, config, auctions, provider=None):
     seen, da_requests, requests_by_gate = set(), {}, {}
     forecast_count, known_count = 0, 0
     attempts = json.loads((arm / "json/optimization_attempts.json").read_text())
+    if delivery_days is not None:
+        attempts = [entry for entry in attempts if entry["delivery_day"] in delivery_days]
     for attempt in attempts:
         day, gate = attempt["delivery_day"], attempt["current_auction"]
         seen.add((day, gate))
