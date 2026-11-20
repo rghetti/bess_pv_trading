@@ -26,26 +26,20 @@ METRICS = {
 }
 
 
-def plot_farm(farm, daily, dest):
+def plot_farm(farm, period, dest):
     metrics = ("curtailment_mwh", "wear_eur", "abs_imbalance_mwh", "net_profit_eur")
-    fig, axes = plt.subplots(2, 2, figsize=(13, 9))
-    labels = [value[0] for value in STRATEGIES.values()]
-    colors = [value[1] for value in STRATEGIES.values()]
+    fig, axes = plt.subplots(2, 2, figsize=(14, 8))
+    keys = list(STRATEGIES)
+    labels = [STRATEGIES[key][0] for key in keys]
+    colors = [STRATEGIES[key][1] for key in keys]
     for ax, metric in zip(axes.flat, metrics):
-        series = daily[metric].unstack("strategy")
-        boxes = ax.boxplot([series[key].dropna().to_numpy() for key in STRATEGIES],
-                           patch_artist=True, showfliers=True,
-                           medianprops={"color": "#222222", "linewidth": 1.7},
-                           flierprops={"marker": ".", "markersize": 3, "alpha": .35})
-        for box, color in zip(boxes["boxes"], colors):
-            box.set_facecolor(color)
-            box.set_alpha(.7)
-        ax.set_xticks(range(1, 5), labels, rotation=15, ha="right")
-        ax.set_title(METRICS[metric], loc="left", fontsize=12)
-        ax.grid(axis="y", alpha=.22)
-        ax.spines[["right", "top"]].set_visible(False)
-    fig.suptitle(f"Farm {farm} · Daily trading outcomes", fontsize=19)
-    fig.tight_layout(rect=(0, 0, 1, .95), h_pad=2.2)
+        values = [period.loc[key, metric] for key in keys]
+        ax.barh(labels, values, color=colors)
+        ax.invert_yaxis()
+        ax.set_xlabel(METRICS[metric])
+        ax.set_title(METRICS[metric])
+    fig.suptitle(f"Farm {farm} · Trading outcomes, 1 Jan–17 Aug 2026", fontsize=16)
+    fig.tight_layout(rect=(0, 0, 1, .95), h_pad=2.0, w_pad=2.0)
     fig.savefig(dest, dpi=160, bbox_inches="tight")
     plt.close(fig)
 
@@ -74,10 +68,10 @@ def publish(report, dest):
              "Internal equivalent full cycles (EFC) measure efficiency-adjusted battery throughput divided by twice nominal capacity.", "",
              "Absolute imbalance sums the magnitude of the quarter-hour settlement deviations. "
              "The two percentages divide absolute imbalance or curtailed energy by the farm’s curated PV generation before curtailment. "
-             "Each table uses full-period energy totals. Each box plot uses one observation per delivery day.", "",
+             "Each table uses full-period energy totals. Each bar shows the full-period total.", "",
              "For XBID, each table entry is the median of three full-period seed results (43, 44, 45). "
-             "Each box plot uses the daily median across the same seeds, giving each date equal weight. "
-             "Boxes show the interquartile range and median, whiskers extend to observations within 1.5 times the interquartile range, and dots show outliers. "
+             "Each XBID bar shows the median of the three full-period seed totals. "
+             ""
              "Daily imbalance can exceed 100% of PV when generation is low.", ""]
     for farm, group in totals.groupby("farm"):
         d = daily[daily.farm.eq(farm)]
@@ -91,9 +85,9 @@ def publish(report, dest):
             s = period.loc[key]
             lines.append(f"| {label} | {s.net_profit_eur:,.2f} | {s.abs_imbalance_mwh:,.2f} | {s.abs_imbalance_pct_pv:.2f}% | "
                          f"{s.curtailment_mwh:,.2f} | {s.curtailment_pct_pv:.2f}% | {s.wear_eur:,.2f} | {s.actual_internal_efc:.2f} |")
-        fig = f"farm_{farm}_daily_boxplots.png"
-        plot_farm(farm, grouped, dest / fig)
-        lines.extend(["", f"![Daily box plots for farm {farm}]({fig})", ""])
+        fig = f"farm_{farm}_period_comparison.png"
+        plot_farm(farm, period, dest / fig)
+        lines.extend(["", f"![Period comparison for farm {farm}]({fig})", ""])
     (dest / "summary.md").write_text("\n".join(lines))
 
 
