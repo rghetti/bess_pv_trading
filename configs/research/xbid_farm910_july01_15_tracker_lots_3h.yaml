@@ -1,0 +1,6 @@
+# Same adviser and six trajectories, scored through July 15 inclusive.
+include: xbid_farm910_july_tracker_lots_3h.yaml
+continuous_optimization:
+  end_date: '2026-07-15'
+  context_end_date: '2026-07-15'
+  run_id: july01_15_2026_tracker_lots_3h
