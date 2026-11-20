@@ -216,9 +216,13 @@ class XbidMarket:
                     self._group_side.get(int(self._groups[i]), historical_buy) == historical_buy]
         return eligible, (phase, opening, earliest)
 
-    def available_mwh(self, cutoff, product_start, side):
+    def available_lots(self, cutoff, product_start, side):
+        """Return remaining whole lots for this farm side before selecting any award legs."""
         indices, _ = self._candidates(_utc(cutoff), _utc(product_start), side)
-        return int(self._lots[indices].sum()) * LOT_MWH
+        return int(self._lots[indices].sum())
+
+    def available_mwh(self, cutoff, product_start, side):
+        return self.available_lots(cutoff, product_start, side) * LOT_MWH
 
     def match(self, cutoff, product_start, signed_mwh):
         """Positive sales consume prior buy-side awards. Return one row per fill."""

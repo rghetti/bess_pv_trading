@@ -77,6 +77,14 @@ def make_replay(start="2026-07-03 23:00", periods=12):
     return replay
 
 
+def test_adviser_policy_defaults_to_dispatch_residual_and_rejects_unknown_policy():
+    replay = make_replay()
+    assert replay.xbid.adviser_policy == "dispatch_residual"
+    replay.config["xbid"]["adviser_policy"] = "unknown"
+    with pytest.raises(ValueError, match="Unknown XBID adviser policy"):
+        XbidControl(replay)
+
+
 @pytest.mark.parametrize(("planned_mw", "use_fraction", "desired", "intent"), [(1.5, 0.5, 0.3, 0.3), (0.0, 0.77, -0.085, -0.075)])
 def test_midnight_future_correction_keeps_current_state_and_projects_causally(monkeypatch, planned_mw, use_fraction, desired, intent):
     replay = make_replay()
@@ -115,6 +123,66 @@ def test_midnight_future_correction_keeps_current_state_and_projects_causally(mo
     restored.restore(replay.xbid.checkpoint())
     assert restored.positions == replay.xbid.positions
     assert restored.pool.used == pytest.approx(.075)
+
+
+@pytest.mark.parametrize("lots", [-2, 1])
+def test_tracker_matches_optimized_lots_and_books_only_the_fill(monkeypatch, tmp_path, lots):
+    replay = make_replay()
+    replay.config["xbid"]["adviser_policy"] = "tracker_lot_milp"
+    replay.xbid = XbidControl(replay)
+    cutoff = replay.starts[0]
+    product_start = cutoff + timedelta(hours=2)
+    liquidity_calls = []
+
+    def available(at, start, side):
+        assert at == cutoff and start == product_start
+        liquidity_calls.append(side)
+        return 5 if side == "buy" else 1
+
+    replay.xbid.pool.available_lots = available
+    replay._forecast = lambda at, starts, role, causal: (np.ones(len(starts)), {})
+
+    def solve(inputs, buy_lots, sell_lots, solver):
+        np.testing.assert_equal(buy_lots, [0] * 7 + [5])
+        np.testing.assert_equal(sell_lots, [0] * 7 + [1])
+        assert inputs.information_cutoff == cutoff
+        assert inputs.grid.starts[0] == cutoff + timedelta(minutes=15)
+        signed_lots = np.zeros(8, dtype=int)
+        signed_lots[-1] = lots
+        dispatch = np.ones(8)
+        imb = .25 * dispatch - inputs.planning_position_mwh - signed_lots * .025
+        plan = SimpleNamespace(signed_lots=signed_lots, grid_mw=dispatch, charge_mw=np.zeros(8),
+            discharge_mw=np.zeros(8), curtailment_mw=np.zeros(8), energy_mwh=np.ones(9), imbalance_mwh=imb,
+            terminal_cost_eur=0., primary_cost_eur=100., wear_cost_eur=0., total_curtailment_mwh=0.,
+            gross_trade_mwh=abs(lots) * .025)
+        return SimpleNamespace(status="optimal", plan=plan, diagnostics={"selected_stage":"volume",
+            "volume_certified":True, "stages":[], "validation_residuals":{"grid_mw":0.}})
+
+    monkeypatch.setattr("bess_pv_trading.optimization.xbid_tracker.solve_xbid_tracker", solve)
+    replay.xbid.correct(0, cutoff)
+    order, = replay.xbid.requests
+    assert liquidity_calls == ["buy", "sell"]
+    assert order["optimized_signed_lots"] == lots
+    assert order["available_mwh"] == pytest.approx((5 if lots < 0 else 1) * .025)
+    assert order["filled_mwh"] == order["requested_mwh"] == lots * .025
+    assert order["planned_imbalance_after_trade_mwh"] == pytest.approx(order["residual_mwh"] - order["filled_mwh"])
+    assert replay._position(order["interval_id"]) == pytest.approx(.2 + order["filled_mwh"])
+    assert replay.state.energy_mwh == 1.
+    decision, = replay.xbid.decisions
+    assert decision["adviser_policy"] == "tracker_lot_milp"
+    assert decision["tracker_selected_stage"] == "volume"
+    assert decision["tracker_gross_trade_mwh"] == abs(lots) * .025
+    assert decision["tracker_validation_residuals_json"] == '{"grid_mw": 0.0}'
+    # The solver plan is hypothetical; only the archived match fixes the historical cash price.
+    trade, = replay.market.accepted_trades
+    assert trade.cashflow_eur == pytest.approx(order["filled_mwh"] * 20)
+    replay.xbid.pool.provenance = {}
+    (tmp_path / "csv").mkdir()
+    (tmp_path / "json").mkdir()
+    replay.xbid.save(tmp_path)
+    saved = pd.read_csv(tmp_path / "csv/xbid_requests.csv").iloc[0]
+    assert saved.optimized_signed_lots == lots
+    assert pd.isna(saved.binding_limited_desired_mwh)
 
 
 def test_two_delivery_books_use_only_known_ida2_orders_and_bound_the_confirmed_sale(monkeypatch):

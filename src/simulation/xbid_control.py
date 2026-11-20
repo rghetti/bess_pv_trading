@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import timedelta
 from itertools import groupby
+import json
 
 import numpy as np
 import pandas as pd
@@ -17,7 +18,7 @@ from ..transaction_fees import account_trade_fees
 from .realtime_control import provisional_ida3_orders
 from .replay import execute_interval
 from .synthetic import write_json
-from .xbid_market import XbidMarket, quantize_mwh
+from .xbid_market import LOT_MWH, XbidMarket, quantize_mwh
 
 
 REQUEST_COLUMNS = (
@@ -26,6 +27,11 @@ REQUEST_COLUMNS = (
     "provisional_ida3_source_cutoff_utc", "provisional_ida3_source_auction",
     "planned_grid_mwh", "planned_curtailment_mwh", "poi_headroom_mwh", "binding_limited_desired_mwh",
     "recoverable_curtailment_mwh", "residual_mwh", "desired_mwh", "requested_mwh", "available_mwh", "filled_mwh",
+)
+TRACKER_REQUEST_COLUMNS = (
+    "adviser_policy", "optimized_signed_lots", "available_buy_lots", "available_sell_lots",
+    "forecast_pv_mw", "planned_charge_mw", "planned_discharge_mw", "planned_energy_start_mwh",
+    "planned_energy_end_mwh", "planned_imbalance_after_trade_mwh",
 )
 PROVISIONAL_COLUMNS = (
     "cutoff_utc", "interval_id", "delivery_start_utc", "provisional_ida3_mwh",
@@ -42,6 +48,9 @@ class XbidControl:
 
     def __init__(self, replay):
         settings = replay.config["xbid"]
+        self.adviser_policy = settings.get("adviser_policy", "dispatch_residual")
+        if self.adviser_policy not in {"dispatch_residual", "tracker_lot_milp"}:
+            raise ValueError(f"Unknown XBID adviser policy {self.adviser_policy!r}")
         if replay.dispatch_policy != "track_committed_grid" or replay.perfect:
             raise ValueError("XBID corrections require causal forecasts and greedy committed-grid execution")
         if replay.aging.mode != "constant_throughput":
@@ -96,7 +105,7 @@ class XbidControl:
         replay = self.replay
         full = replay.grid
         first = index + 1
-        # Slice by UTC instants. Include the exact two-hour endpoint and only scored delivery products.
+        # Include starts at the exact trading-window endpoint and only scored delivery products.
         delivery_starts = replay.starts[:len(full.interval_ids)]
         stop = delivery_starts.searchsorted(cutoff + self.horizon, side="right")
         open_starts = self.pool.open_products(cutoff, delivery_starts[first:stop])
@@ -117,12 +126,16 @@ class XbidControl:
                     "tradable_provisional_ida3_products": 0, "tradable_provisional_ida3_gross_mwh": 0.0,
                     "tradable_provisional_ida3_signed_mwh": 0.0}
         self.decisions.append(decision)
+        tracker = self.adviser_policy == "tracker_lot_milp"
+        if tracker:
+            decision.update(adviser_policy=self.adviser_policy, has_plan=False,
+                            horizon_start_utc=None, horizon_end_utc=None)
         if not len(open_starts):
             decision["status"] = "no_open_products"
             return
 
-        # Each modeled product includes its entire delivery interval, including a start
-        # exactly two hours ahead. Closed and illiquid intervals still carry battery energy.
+        # Each modeled product includes its entire delivery interval. Closed and
+        # illiquid quarters still carry battery energy.
         horizon_stop = stop
         if self.planning_horizon_policy == "legacy_remainder_of_day":
             day = replay.day_for_product[full.interval_ids[index]]
@@ -185,7 +198,27 @@ class XbidControl:
             decision.update(soft_target_applied=True, soft_target_boundary_index=target_index,
                 soft_target_boundary_utc=pd.Timestamp(target_boundary).isoformat(),
                 soft_target_energy_mwh=self.advisory_plant.battery.capacity_mwh * mpc_settings.terminal_soc_target_percent / 100)
-        result = solve_mpc(inputs, SolverSettings(**replay.config["solver"]))
+        solver = SolverSettings(**replay.config["solver"])
+        if tracker:
+            from ..optimization.xbid_tracker import solve_xbid_tracker
+
+            # Both capacities are as seen at the cutoff and expressed from the farm's
+            # perspective. Closed quarters remain in the physical horizon with zero lots.
+            buy_lots = np.zeros(len(commitments), dtype=int)
+            sell_lots = np.zeros(len(commitments), dtype=int)
+            for start in open_starts:
+                t = delivery_starts.get_loc(start) - first
+                buy_lots[t] = self.pool.available_lots(cutoff, start, "buy")
+                sell_lots[t] = self.pool.available_lots(cutoff, start, "sell")
+            result = solve_xbid_tracker(inputs, buy_lots, sell_lots, solver)
+            diagnostic = result.diagnostics
+            for key in ("primary_certified", "curtailment_certified", "volume_certified", "selected_stage",
+                        "zero_trade_primary_cost_eur", "runtime_seconds"):
+                decision["tracker_" + key] = diagnostic.get(key)
+            decision["tracker_stages_json"] = json.dumps(diagnostic.get("stages", []))
+            decision["tracker_validation_residuals_json"] = json.dumps(diagnostic.get("validation_residuals", {}))
+        else:
+            result = solve_mpc(inputs, solver)
         decision.update(status=result.status, has_plan=result.plan is not None,
             horizon_start_utc=pd.Timestamp(horizon.starts[0]).isoformat(),
             horizon_end_utc=pd.Timestamp(horizon.ends[-1]).isoformat(),
@@ -197,26 +230,54 @@ class XbidControl:
             decision["failure_reason"] = result.diagnostics.get("failure_reason", result.status)
             return
         plan = result.plan
-        decision["soft_target_cost_eur"] = plan.components["terminal_cost_eur"] if decision["soft_target_applied"] else 0.0
+        if tracker:
+            terminal_cost = plan.terminal_cost_eur
+            decision.update(tracker_primary_cost_eur=plan.primary_cost_eur, tracker_wear_cost_eur=plan.wear_cost_eur,
+                tracker_terminal_cost_eur=terminal_cost, tracker_curtailment_mwh=plan.total_curtailment_mwh,
+                tracker_gross_trade_mwh=plan.gross_trade_mwh,
+                tracker_absolute_imbalance_mwh=float(np.abs(plan.imbalance_mwh).sum()),
+                tracker_first_absolute_imbalance_mwh=float(abs(plan.imbalance_mwh[0])),
+                tracker_import_cost_eur=float(np.sum(np.maximum(-plan.grid_mw, 0) * horizon.delta_hours)
+                                              * inputs.import_fee_eur_per_mwh))
+            if diagnostic.get("failure_reason"):
+                decision["failure_reason"] = diagnostic["failure_reason"]
+        else:
+            terminal_cost = plan.components["terminal_cost_eur"] if decision["soft_target_applied"] else 0.0
+        decision["soft_target_cost_eur"] = terminal_cost if decision["soft_target_applied"] else 0.0
         if decision["soft_target_applied"]:
             decision["soft_target_forecast_energy_mwh"] = float(plan.energy_mwh[target_index])
         for start in open_starts:
             t = delivery_starts.get_loc(start) - first
             duration = horizon.delta_hours[t]
-            grid_mwh = float(plan.grid_mw[0, t]) * duration
-            curtailment_mwh = max(0.0, (1 - plan.actions[t].pv_utilization_fraction) * pv[t + 1] * duration)
-            headroom = max(0.0, replay.plant.poi_export_mw * duration - grid_mwh)
-            recoverable = min(curtailment_mwh, headroom)
-            residual = grid_mwh - inputs.planning_position_mwh[t]
-            desired = residual + recoverable
-            # A provisional auction could change or cancel. The confirmed position plus
-            # an immediate fill must independently respect both contractual POI bounds.
-            limited = np.clip(desired, -replay.plant.poi_import_mw * duration - commitments[t],
-                              replay.plant.poi_export_mw * duration - commitments[t])
-            requested = quantize_mwh(limited)
+            if tracker:
+                lots = int(plan.signed_lots[t])
+                requested = lots * LOT_MWH
+                grid_mwh = float(plan.grid_mw[t]) * duration
+                curtailment_mwh = float(plan.curtailment_mw[t]) * duration
+                side_capacity = sell_lots[t] if lots > 0 else buy_lots[t]
+                available = side_capacity * LOT_MWH if lots else 0.0
+                evidence = dict(adviser_policy=self.adviser_policy, optimized_signed_lots=lots,
+                    available_buy_lots=int(buy_lots[t]), available_sell_lots=int(sell_lots[t]),
+                    forecast_pv_mw=float(pv[t + 1]), planned_charge_mw=float(plan.charge_mw[t]),
+                    planned_discharge_mw=float(plan.discharge_mw[t]), planned_energy_start_mwh=float(plan.energy_mwh[t]),
+                    planned_energy_end_mwh=float(plan.energy_mwh[t + 1]),
+                    planned_imbalance_after_trade_mwh=float(plan.imbalance_mwh[t]))
+            else:
+                grid_mwh = float(plan.grid_mw[0, t]) * duration
+                curtailment_mwh = max(0.0, (1 - plan.actions[t].pv_utilization_fraction) * pv[t + 1] * duration)
+                headroom = max(0.0, replay.plant.poi_export_mw * duration - grid_mwh)
+                recoverable = min(curtailment_mwh, headroom)
+                desired = grid_mwh - inputs.planning_position_mwh[t] + recoverable
+                # If a provisional auction changes, the immediately binding position
+                # plus this fill must still respect the physical connection.
+                limited = np.clip(desired, -replay.plant.poi_import_mw * duration - commitments[t],
+                                  replay.plant.poi_export_mw * duration - commitments[t])
+                requested = quantize_mwh(limited)
+                side = "sell" if requested > 0 else "buy"
+                available = self.pool.available_mwh(cutoff, start, side) if requested else 0.0
+                evidence = dict(recoverable_curtailment_mwh=recoverable, binding_limited_desired_mwh=limited,
+                                desired_mwh=desired)
             product = horizon.interval_ids[t]
-            side = "sell" if requested > 0 else "buy"
-            available = self.pool.available_mwh(cutoff, start, side) if requested else 0.0
             matched = self.pool.match(cutoff, start, requested) if requested else []
             for fill in matched:
                 self._book(cutoff, start, product, fill)
@@ -225,10 +286,10 @@ class XbidControl:
                 provisional_ida3_mwh=float(provisional[t]), planning_position_mwh=float(inputs.planning_position_mwh[t]),
                 provisional_ida3_source_cutoff_utc=forecasts[product][1] if product in forecasts else None,
                 provisional_ida3_source_auction="IDA2" if product in forecasts else None,
-                planned_grid_mwh=grid_mwh, planned_curtailment_mwh=curtailment_mwh, poi_headroom_mwh=headroom,
-                binding_limited_desired_mwh=limited,
-                recoverable_curtailment_mwh=recoverable, residual_mwh=residual, desired_mwh=desired, requested_mwh=requested,
-                available_mwh=available, filled_mwh=sum(fill["signed_mwh"] for fill in matched)))
+                planned_grid_mwh=grid_mwh, planned_curtailment_mwh=curtailment_mwh,
+                poi_headroom_mwh=max(0.0, replay.plant.poi_export_mw * duration - grid_mwh),
+                residual_mwh=grid_mwh - inputs.planning_position_mwh[t], requested_mwh=requested,
+                available_mwh=available, filled_mwh=sum(fill["signed_mwh"] for fill in matched), **evidence))
 
     def limit_retained_auction_orders(self, inputs, auction, quantities):
         """Preserve a fallback plan within the POI room left after intervening XBID fills."""
@@ -280,7 +341,8 @@ class XbidControl:
             delivery_start_utc=start.isoformat(), **fill, trade_id=trade_id, transaction_fee_eur=fee))
 
     def save(self, destination):
-        pd.DataFrame(self.requests, columns=REQUEST_COLUMNS).to_csv(destination / "csv/xbid_requests.csv", index=False)
+        columns = REQUEST_COLUMNS + TRACKER_REQUEST_COLUMNS if self.adviser_policy == "tracker_lot_milp" else REQUEST_COLUMNS
+        pd.DataFrame(self.requests, columns=columns).to_csv(destination / "csv/xbid_requests.csv", index=False)
         pd.DataFrame(self.provisional_rows, columns=PROVISIONAL_COLUMNS).to_csv(
             destination / "csv/xbid_provisional_ida3.csv", index=False)
         # Preserve additional counterparty-row evidence returned by the pool.

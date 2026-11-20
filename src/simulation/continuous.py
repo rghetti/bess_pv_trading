@@ -183,6 +183,8 @@ class ContinuousReplay:
             "config_fingerprint": self.config_fingerprint, "input_fingerprint": prepared["input_fingerprint"]}
         if self.xbid is not None:
             self.identity["policy_version"] += "-xbid-advisory-v3"
+            if self.xbid.adviser_policy == "tracker_lot_milp":
+                self.identity["xbid_adviser_policy"] = self.xbid.adviser_policy
             self.identity["xbid_planning_horizon_policy"] = self.xbid.planning_horizon_policy
             self.identity["xbid_terminal_soc_policy"] = self.xbid.terminal_soc_policy
             self.identity["xbid_fingerprint"] = self.xbid.pool.fingerprint

@@ -160,3 +160,57 @@ def test_later_ida3_optimizes_with_previously_executed_xbid_product(tmp_path, co
     assert replay._position(product) == pytest.approx(expected)
     assert -replay.plant.poi_import_mw * .25 - 1e-6 <= expected <= replay.plant.poi_export_mw * .25 + 1e-6
     assert replay._commands(product)[-1] * .25 == pytest.approx(expected)
+
+
+def test_tracker_lot_books_three_hour_order_and_resumes(tmp_path, continuous_config):
+    """A historical phase-II lot for noon can clear at 09:30 under the new forward window."""
+
+    config = continuous_config
+    config["execution"]["dispatch_policy"] = "track_committed_grid"
+    config["realtime_mpc"] = {
+        "current_pv_information": "forecast", "planning_objective": "imbalance_and_costs",
+        "planning_imbalance_penalty_eur_per_mwh": 500., "first_interval_priority": "none",
+        "first_interval_weight": 1., "terminal_inventory_mode": "soft_target",
+        "terminal_soc_target_percent": 50., "terminal_inventory_penalty_eur_per_mwh": 50.,
+    }
+    prepared = mpc_prepared(config, one_day=True)
+    previous_forecast = prepared["forecast_provider"]
+    for daily in prepared["days_data"].values():
+        daily["schedule"] = tuple(event for event in daily["schedule"] if event.auction == "DA")
+    day = prepared["days"][0]
+    noon = pd.Timestamp(day, tz="Europe/Rome") + pd.Timedelta(hours=12)
+    at = noon - pd.Timedelta(minutes=150)
+
+    def forecast(cutoff, starts):
+        bundle = previous_forecast(cutoff, starts)
+        if cutoff >= at:
+            hours = pd.DatetimeIndex(starts).tz_convert("Europe/Rome").hour
+            bundle.values.loc[(hours >= 10) & (hours < 15), "pv_ac_mw"] = 2.
+        return bundle
+
+    prepared["forecast_provider"] = forecast
+    db = tmp_path / "one_lot.duckdb"
+    with duckdb.connect(str(db)) as conn:
+        conn.execute("CREATE TABLE source_file_days(kind VARCHAR, file_day DATE)")
+        conn.execute("INSERT INTO source_file_days VALUES ('electricity', ?)", [day])
+        conn.execute("""CREATE TABLE xbid_accepted_offers(delivery_day DATE, product_code VARCHAR,
+            product_start_utc TIMESTAMPTZ, event_time_utc TIMESTAMPTZ, market VARCHAR,
+            price_eur_per_mwh DOUBLE, quantity DOUBLE, side VARCHAR, offer_id VARCHAR, source_id VARCHAR)""")
+        conn.execute("""INSERT INTO xbid_accepted_offers VALUES (?, ?, ?, ?, 'MI-XBID', 42,
+            0.1, 'buy', 'noon-lot', 'source')""",
+            [day, day.replace("-", "") + "-H13-QH49-NORD", noon, at - pd.Timedelta(seconds=1)])
+    config["xbid"] = dict(enabled=True, adviser_policy="tracker_lot_milp", database=str(db), seed=43,
+                          horizon_minutes=180, planning_horizon_policy="legacy_remainder_of_day",
+                          terminal_soc_policy="legacy_horizon_end")
+    destination = tmp_path / "tracker"
+    live = ContinuousReplay(config, prepared, "integrated", destination)
+    metrics = live.run()
+    fill, = live.xbid.fills
+    assert pd.Timestamp(fill["cutoff_utc"]) == at
+    assert fill["signed_mwh"] == pytest.approx(.025)
+    assert fill["cashflow_eur"] == pytest.approx(.025 * 42)
+    record = live.records[fill["interval_id"]]
+    assert record["grid_target_mw"] * .25 == pytest.approx(record["net_position_mwh"])
+    resumed = ContinuousReplay(config, prepared, "integrated", destination, resume=True)
+    assert resumed.run()["net_profit_eur"] == pytest.approx(metrics["net_profit_eur"])
+    assert resumed.xbid.pool.checkpoint() == live.xbid.pool.checkpoint()
