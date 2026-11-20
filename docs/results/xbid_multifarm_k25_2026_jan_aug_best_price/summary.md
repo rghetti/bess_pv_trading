@@ -15,7 +15,7 @@ The second and fourth columns reprice the recorded DA + XBID and four-auction + 
 
 Installed PV 0.95328 MW AC  ·  Battery 0.75 MWh  ·  Maximum battery discharge 0.5 MW
 
-Total PV production before curtailment · 640.29 MWh
+Total PV production before curtailment 640.29 MWh  ·  Modeled POI limits 0.95328 MW import / 0.95328 MW export
 
 ![Farm 1 results](farm_1_period_comparison.png)
 
@@ -23,7 +23,7 @@ Total PV production before curtailment · 640.29 MWh
 
 Installed PV 1.5246 MW AC  ·  Battery 1 MWh  ·  Maximum battery discharge 0.5 MW
 
-Total PV production before curtailment · 1,238.17 MWh
+Total PV production before curtailment 1,238.17 MWh  ·  Modeled POI limits 1.5246 MW import / 1.5246 MW export
 
 ![Farm 345 results](farm_345_period_comparison.png)
 
@@ -31,7 +31,7 @@ Total PV production before curtailment · 1,238.17 MWh
 
 Installed PV 4.16 MW AC  ·  Battery 2 MWh  ·  Maximum battery discharge 1 MW
 
-Total PV production before curtailment · 5,019.28 MWh
+Total PV production before curtailment 5,019.28 MWh  ·  Modeled POI limits 4.16 MW import / 4.16 MW export
 
 ![Farm 901 results](farm_901_period_comparison.png)
 
@@ -39,6 +39,6 @@ Total PV production before curtailment · 5,019.28 MWh
 
 Installed PV 6.638 MW AC  ·  Battery 5 MWh  ·  Maximum battery discharge 2.5 MW
 
-Total PV production before curtailment · 7,815.55 MWh
+Total PV production before curtailment 7,815.55 MWh  ·  Modeled POI limits 6.638 MW import / 6.638 MW export
 
 ![Farm 910 results](farm_910_period_comparison.png)

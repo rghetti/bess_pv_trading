@@ -68,7 +68,9 @@ def publish(report, repricing, dest):
             data.append(dict(farm=farm, strategy=strategy, pv_ac_mw=pv, battery_mwh=capacity,
                              max_battery_discharge_mw=output, **values.to_dict()))
         caption = f"Installed PV {pv:g} MW AC  ·  Battery {capacity:g} MWh  ·  Maximum battery discharge {output:g} MW"
-        production = f"Total PV production before curtailment · {totals.pv_mwh.iloc[0]:,.2f} MWh"
+        plant = config["plant"]
+        production = (f"Total PV production before curtailment {totals.pv_mwh.iloc[0]:,.2f} MWh  ·  "
+                      f"Modeled POI limits {plant['poi_import_mw']:g} MW import / {plant['poi_export_mw']:g} MW export")
         metrics = [("curtailment_pct_pv", "Curtailed PV (% of total production)"), ("wear_eur", "Battery wear (€)"),
                    ("abs_imbalance_pct_pv", "Absolute imbalance (% of total production)"), ("profit_per_mw", "Profit after wear (€/MW of installed PV)")]
         fig, axes = plt.subplots(2, 2, figsize=(13, 8))
@@ -76,7 +78,7 @@ def publish(report, repricing, dest):
         for ax, (metric, title) in zip(axes.flat, metrics):
             bars = ax.bar(pos, totals[metric], color=[s[1] for s in STRATEGIES.values()], width=.64)
             ax.set_title(title, loc="left", fontsize=12, fontweight="semibold")
-            ax.set_xticks(pos, ["DA", "DA + XBID\nbest price", "Four auctions", "Four auctions + XBID\nbest price"])
+            ax.set_xticks(pos, [label for label, _, _ in STRATEGIES.values()])
             ax.tick_params(axis="both", length=0, pad=6)
             ax.spines[["top", "right", "left"]].set_visible(False)
             is_share = metric.endswith("_pct_pv")
