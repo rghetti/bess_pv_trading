@@ -37,7 +37,13 @@ def load_periods(report, repricing):
     period.loc[matched.index, "abs_imbalance_mwh"] = matched.abs_imbalance_best
     period = period.reset_index()
     period["strategy"] = period.arm.str.replace(r"_xbid_\d+$", "_xbid", regex=True)
-    columns = ["net_profit_eur", "abs_imbalance_mwh", "curtailment_mwh", "wear_eur"]
+    if not np.isfinite(period.pv_mwh).all() or (period.pv_mwh <= 0).any():
+        raise ValueError("Period percentages require positive, finite PV generation")
+    np.testing.assert_allclose(period.pv_mwh, period.groupby("farm").pv_mwh.transform("first"))
+    period["abs_imbalance_pct_pv"] = 100 * period.abs_imbalance_mwh / period.pv_mwh
+    period["curtailment_pct_pv"] = 100 * period.curtailment_mwh / period.pv_mwh
+    columns = ["net_profit_eur", "abs_imbalance_mwh", "curtailment_mwh", "wear_eur",
+               "pv_mwh", "abs_imbalance_pct_pv", "curtailment_pct_pv"]
     return period.groupby(["farm", "strategy"])[columns].median(), audit
 
 
@@ -46,8 +52,8 @@ def publish(report, repricing, dest):
     dest.mkdir(parents=True, exist_ok=True)
     lines = ["# Four-farm K25 period comparisons with best-price XBID execution",
              "", f"{audit['start_date']} through {audit['end_date']}, Italian NORD.",
-             "", "The second and fourth columns reprice the recorded DA + XBID and four-auction + XBID requests using the highest eligible bids for sales and the lowest eligible asks for purchases. Both use full eligible depth for up to one hour. Profit and absolute imbalance use the resulting fills and settlement. Curtailment and wear come from the original fixed dispatch. XBID values are medians across seeds 43, 44 and 45, calculated after summing over the full period.",
-             "", "| Farm | PV AC (MW) | Battery (MWh) | Max discharge (MW) | DA + XBID profit after wear (€) | DA + XBID absolute imbalance (MWh) | Four auctions + XBID profit after wear (€) | Four auctions + XBID absolute imbalance (MWh) |",
+             "", "The second and fourth columns reprice the recorded DA + XBID and four-auction + XBID requests using the highest eligible bids for sales and the lowest eligible asks for purchases. Both use full eligible depth for up to one hour. Profit and absolute imbalance use the resulting fills and settlement. Curtailment and wear come from the original fixed dispatch. XBID values are medians across seeds 43, 44 and 45, calculated after summing over the full period. Percentages use total realized PV energy before curtailment.",
+             "", "| Farm | PV AC (MW) | Battery (MWh) | Max discharge (MW) | DA + XBID profit after wear (€) | DA + XBID absolute imbalance (% of PV) | Four auctions + XBID profit after wear (€) | Four auctions + XBID absolute imbalance (% of PV) |",
              "|---|---:|---:|---:|---:|---:|---:|---:|"]
     descriptions = []
     data = []
@@ -62,8 +68,9 @@ def publish(report, repricing, dest):
             data.append(dict(farm=farm, strategy=strategy, pv_ac_mw=pv, battery_mwh=capacity,
                              max_battery_discharge_mw=output, **values.to_dict()))
         caption = f"Installed PV {pv:g} MW AC  ·  Battery {capacity:g} MWh  ·  Maximum battery discharge {output:g} MW"
-        metrics = [("curtailment_mwh", "Curtailed PV (MWh)"), ("wear_eur", "Battery wear (€)"),
-                   ("abs_imbalance_mwh", "Absolute imbalance (MWh)"), ("profit_per_mw", "Profit after wear (€/MW of installed PV)")]
+        production = f"Total PV production before curtailment · {totals.pv_mwh.iloc[0]:,.2f} MWh"
+        metrics = [("curtailment_pct_pv", "Curtailed PV (% of total production)"), ("wear_eur", "Battery wear (€)"),
+                   ("abs_imbalance_pct_pv", "Absolute imbalance (% of total production)"), ("profit_per_mw", "Profit after wear (€/MW of installed PV)")]
         fig, axes = plt.subplots(2, 2, figsize=(13, 8))
         pos = np.arange(4)
         for ax, (metric, title) in zip(axes.flat, metrics):
@@ -72,23 +79,24 @@ def publish(report, repricing, dest):
             ax.set_xticks(pos, ["DA", "DA + XBID\nbest price", "Four auctions", "Four auctions + XBID\nbest price"])
             ax.tick_params(axis="both", length=0, pad=6)
             ax.spines[["top", "right", "left"]].set_visible(False)
-            ax.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
+            is_share = metric.endswith("_pct_pv")
+            ax.yaxis.set_major_formatter(StrMethodFormatter("{x:g}%" if is_share else "{x:,.0f}"))
             ax.set_axisbelow(True)
             ax.grid(axis="y", color="#dddddd", lw=.7)
             ax.margins(y=.18)
-            ax.bar_label(bars, labels=[f"{x:,.1f}" if metric.endswith("mwh") else f"{x:,.0f}" for x in totals[metric]],
+            ax.bar_label(bars, labels=[f"{x:.2f}%" if is_share else f"{x:,.0f}" for x in totals[metric]],
                          padding=3, fontsize=9)
         fig.suptitle(f"Farm {farm} · Trading outcomes, 1 Jan–17 Aug 2026", fontsize=17, y=.98)
         fig.text(.5,.078,caption,ha="center",fontsize=11)
-        fig.text(.5,.039,"Best price until filled uses archived requests and fixed dispatch. Profit includes repriced fills and settlement.",ha="center",fontsize=10)
+        fig.text(.5,.039,production,ha="center",fontsize=10)
         fig.subplots_adjust(left=.075,right=.985,top=.90,bottom=.19,wspace=.22,hspace=.49)
         image = f"farm_{farm}_period_comparison.png"
         fig.savefig(dest / image, dpi=160)
         plt.close(fig)
         da = totals.loc["da_xbid"]
         best = totals.loc["all_auctions_xbid"]
-        lines.append(f"| {farm} | {pv:g} | {capacity:g} | {output:g} | {da.net_profit_eur:,.2f} | {da.abs_imbalance_mwh:,.2f} | {best.net_profit_eur:,.2f} | {best.abs_imbalance_mwh:,.2f} |")
-        descriptions.extend(["", f"## Farm {farm}", "", caption, "", f"![Farm {farm} results]({image})"])
+        lines.append(f"| {farm} | {pv:g} | {capacity:g} | {output:g} | {da.net_profit_eur:,.2f} | {da.abs_imbalance_pct_pv:.2f} | {best.net_profit_eur:,.2f} | {best.abs_imbalance_pct_pv:.2f} |")
+        descriptions.extend(["", f"## Farm {farm}", "", caption, "", production, "", f"![Farm {farm} results]({image})"])
     (dest / "summary.md").write_text("\n".join(lines + descriptions) + "\n")
     pd.DataFrame(data).to_csv(dest / "plotted_values.csv", index=False)
 
