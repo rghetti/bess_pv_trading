@@ -32,3 +32,14 @@ PYTHONPATH=src python scripts/run_xbid_tracker_benchmark.py \
 ```
 
 Omit `--run` for input preparation alone. Use `--resume` with the same configuration to restore interrupted trajectories. The launcher runs DA + XBID and four auctions + XBID for execution seeds 43, 44 and 45. It writes each arm's orders, decisions, fills, realized dispatch and settlement under `outputs/xbid_participation/farm_910/july_2026_tracker_lots_3h/`. Both no-XBID controls and the earlier XBID variants are taken from frozen July runs.
+
+To reproduce the benchmark tables from completed ledgers, use the audited K25 roots for DA and four-auction participation. The optional equal-weight package adds a second historical XBID reference.
+
+```bash
+JULY=outputs/xbid_participation/farm_910
+PYTHONPATH=src python scripts/report_xbid_tracker_benchmark.py \
+  "$JULY/july_2026_tracker_lots_3h" "$JULY/july_2026_all_day_6000efc" \
+  "$JULY/july_2026_all_day_6000efc_four_auctions_xbid" \
+  docs/results/xbid_farm910_july_2026_tracker_lots_3h \
+  --equal-weight docs/results/xbid_farm910_july_2026_all_day_6000efc_equal_weight
+```
