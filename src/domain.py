@@ -807,7 +807,7 @@ class OptimizationInput:
                 raise ValueError("Invalid XBID correction probabilities, depths or prices for the planning grid")
         if self.soc_constraint not in ("pathwise", "average"):
             raise ValueError("SOC constraint must be pathwise or average")
-        if self.soc_constraint == "average" and self.degradation.mode == "xu_segmented":
+        if self.soc_constraint == "average" and self.degradation.mode not in {"constant_throughput", "linear_soh_fixed"}:
             raise ValueError("Average SOC requires the throughput degradation model")
         if not 0 <= self.profit_cvar_weight < 1:
             raise ValueError("Profit CVaR weight must be between zero inclusive and one exclusive")

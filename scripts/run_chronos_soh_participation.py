@@ -174,8 +174,9 @@ def audit_case(destination, config):
     imbalance = dispatch.grid_mw * dispatch.duration_hours - dispatch.net_position_mwh
     if not tolerance.close(imbalance, dispatch.imbalance_mwh).all():
         raise ValueError("Ledger audit found imbalance inconsistent with physical delivery")
-    if not tolerance.close(dispatch.imbalance_mwh * dispatch.imbalance_price_eur_mwh,
-                           dispatch.imbalance_cashflow_eur, monetary=True).all():
+    negative_price = dispatch.get("imbalance_negative_price_eur_mwh", dispatch.imbalance_price_eur_mwh)
+    settlement = imbalance.clip(lower=0) * dispatch.imbalance_price_eur_mwh + imbalance.clip(upper=0) * negative_price
+    if not tolerance.close(settlement, dispatch.imbalance_cashflow_eur, monetary=True).all():
         raise ValueError("Ledger audit found inconsistent imbalance settlement")
     net = (dispatch.auction_revenue_eur + xbid_cash + dispatch.imbalance_cashflow_eur - dispatch.degradation_eur
            - dispatch.import_fee_eur - dispatch.transaction_fee_eur - dispatch.imbalance_penalty_eur)

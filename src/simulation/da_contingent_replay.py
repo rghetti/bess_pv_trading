@@ -62,7 +62,7 @@ def _auction_price_pv_tree(current_auction, grid, schedule, cutoff, future_price
         for auction in owners if auction != current_auction})
     convention = f"published_{auction_slug}_adaptation_and_observed_pv_curtailment"
     bundle = ScenarioBundle(tuple(scenarios), np.asarray(weights), np.asarray(pv_rows), prices,
-        np.full((count, intervals), float(imbalance_price)), origin=f"chronos_{auction_slug}_price_x_eligible_pv",
+        np.broadcast_to(imbalance_price, (count, intervals)).copy(), origin=f"chronos_{auction_slug}_price_x_eligible_pv",
         provenance={"pv_recourse_equal_observation": True, "execution_convention": convention,
             "price_branches": len(unique), "pv_members": len(pv_ids), "pv_price_dependence": "independent",
             "future_ida_prices": f"point_forecasts_at_{auction_slug}"})

@@ -72,6 +72,10 @@ def audit_arm(folder):
     summary["auction_statuses"] = json.dumps(Counter(s["status"] for s in solves), sort_keys=True)
     timing = json.loads((folder / "json/optimization_timing.json").read_text())
     summary["auction_solver_seconds"] = timing["gurobi_runtime_seconds"]["total"]
+    summary["auction_invocations"] = timing["solve_count"]
+    summary["auction_fallbacks"] = int(daily.fallback_count.sum())
+    summary["validation_warnings"] = int(daily.validation_warning_count.sum())
+    summary["auction_retries"] = sum(bool(s.get("numerical_validation_retry")) for s in solves)
     advisories = folder / "csv/xbid_decisions.csv"
     if advisories.exists():
         decisions = pd.read_csv(advisories)

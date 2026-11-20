@@ -87,9 +87,15 @@ def auction_inputs(inputs, config, daily, gate, profile):
     name = gate.auction
     law = daily["step_laws"][name]
     remaining = [event for event in daily["schedule"] if event.submission_at >= gate.submission_at]
+    if len(inputs.scenarios.scenario_ids) != 1:
+        raise ValueError("The combined auction replay requires one updating deterministic PV forecast")
     prices = {key: curve[0] for key, curve in inputs.scenarios.auction_prices_eur_per_mwh.items()}
     bundle, tree = _auction_price_pv_tree(name, inputs.grid, remaining, gate.submission_at, prices, law,
-        inputs.scenarios.pv_ac_mw[:1], ("deterministic",), (1.0,), 0.0)
+        inputs.scenarios.pv_ac_mw, ("deterministic",), (1.0,), inputs.scenarios.imbalance_prices_eur_per_mwh[0])
+    negative = inputs.scenarios.imbalance_negative_prices_eur_per_mwh
+    if negative is not None:
+        bundle = replace(bundle, imbalance_negative_prices_eur_per_mwh=np.broadcast_to(
+            negative[0], bundle.pv_ac_mw.shape).copy())
     floor, cap = settings["price_bounds"][name]
     bids = da_bid_settings(dict(floor=floor, cap=cap, marginal_fill_fraction=settings["marginal_fill_fraction"]), law)
     correction = []
