@@ -12,7 +12,8 @@ def reduce_exact_pv(inputs: OptimizationInput) -> OptimizationInput | None:
     bundle, tree = inputs.scenarios, inputs.tree
     pv = np.asarray(bundle.pv_ac_mw)
     count, intervals = pv.shape
-    if count < 2 or inputs.optimize_imbalances:
+    if (count < 2 or inputs.optimize_imbalances or inputs.stepped_auction is not None
+            or inputs.soc_constraint != "pathwise" or inputs.profit_cvar_weight):
         return None
     if any(len(set(owners)) != 1 for owners in tree.bid_nodes.values()):
         return None

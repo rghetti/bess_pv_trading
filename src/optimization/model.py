@@ -7,7 +7,8 @@ from typing import Any
 
 import numpy as np
 
-from ..domain import BuiltModel, OptimizationInput, OptimizationResult, SolverSettings
+from ..domain import BuiltModel, DABidStep, OptimizationInput, OptimizationResult, SolverSettings
+from .da_bidding import da_product_representatives, da_step_fill, step_offer_limits_mwh
 from .market_regime import configured_auction_product_groups, configured_dispatch_groups, market_product_groups, ordered_auctions
 from .transaction_fees import build_transaction_fees
 from .pv_envelope import lift_envelope_result, reduce_exact_pv
@@ -43,12 +44,14 @@ def _physical(model: Any, inputs: OptimizationInput, gp: Any) -> dict[str, Any]:
             for s in range(scenario_count):
                 value = float(inputs.scenarios.pv_ac_mw[s, t])
                 owner = curtailment_owners[s][t]
-                if value in observed and observed[value] != owner:
-                    model.addConstr(curtailment[t, owner] == curtailment[t, observed[value]],
+                key = (owners[s][t], value)
+                if key in observed and observed[key] != owner:
+                    model.addConstr(curtailment[t, owner] == curtailment[t, observed[key]],
                                     name=f"pv_feedback_t{t}_s{s}")
                 else:
-                    observed[value] = owner
+                    observed[key] = owner
     energy, grid, pv_injection = {}, {}, {}
+    average_soc = inputs.soc_constraint == "average"
     # Track scenario-specific energy and injection while reusing the node-owned controls.
     for s, scenario in enumerate(inputs.scenarios.scenario_ids):
         # Include one extra energy boundary for the end of the delivery horizon.
@@ -56,7 +59,10 @@ def _physical(model: Any, inputs: OptimizationInput, gp: Any) -> dict[str, Any]:
             # The health builder supplies daily SOC bounds for the fading-capacity
             # mode. A nominal lower bound here would forbid its valid aged states.
             lower_energy = 0.0 if inputs.degradation.mode in {"naumann_lfp", "linear_soh"} else battery.energy_min_mwh
-            energy[s, t] = model.addVar(lb=lower_energy, ub=battery.maximum_energy, name=f"energy[s{scenario},boundary{t}]")
+            energy[s, t] = model.addVar(
+                lb=-gp.GRB.INFINITY if average_soc else lower_energy,
+                ub=gp.GRB.INFINITY if average_soc else battery.maximum_energy,
+                name=f"energy[s{scenario},boundary{t}]")
         model.addConstr(energy[s, 0] == inputs.state.energy_mwh, name=f"initial_energy[s{scenario}]")
         # Enforce an exact terminal target only when the study requests one.
         if inputs.terminal_target_mwh is not None:
@@ -87,9 +93,62 @@ def _physical(model: Any, inputs: OptimizationInput, gp: Any) -> dict[str, Any]:
                 == float(inputs.scenarios.pv_ac_mw[s, t]), name=f"pv_plant_balance[{suffix}]")
             model.addConstr(grid[s, t] == pv_injection[s, t] + discharge[t, owner]
                 - charge[t, owner], name=f"poi_balance[{suffix}]")
+    if average_soc:
+        for t in range(1, intervals + 1):
+            mean_energy = gp.quicksum(float(probability) * energy[s, t]
+                for s, probability in enumerate(inputs.scenarios.probabilities))
+            model.addConstr(mean_energy >= battery.energy_min_mwh, name=f"average_energy_lower[{t}]")
+            model.addConstr(mean_energy <= battery.maximum_energy, name=f"average_energy_upper[{t}]")
     return {"charge": charge, "discharge": discharge, "mode": mode,
         "curtailment": curtailment, "pv_injection": pv_injection,
         "energy": energy, "grid": grid}
+
+
+def _step_bids(model: Any, inputs: OptimizationInput, gp: Any) -> dict[str, Any]:
+    """Build node-owned limit steps and linear awards for each price outcome."""
+    settings = inputs.bid_step_settings
+    if settings is None:
+        return {}
+    auction = inputs.stepped_auction
+    name = auction.lower()
+    representatives = da_product_representatives(inputs, auction)
+    limits = step_offer_limits_mwh(inputs, auction)
+    product_intervals = {}
+    for t, representative in representatives.items():
+        product_intervals.setdefault(representative, []).append(t)
+    product_limits = {t: {side: float(min(values[index] for index in shares))
+                          for side, values in limits.items()}
+                      for t, shares in product_intervals.items()}
+    bid_nodes = inputs.tree.bid_nodes[auction]
+    quotes = {}
+    for owner in sorted(set(bid_nodes)):
+        for t in sorted(product_limits):
+            # One order side per native product keeps gross awarded volume exact.
+            suffix = f"n{owner},t{inputs.grid.interval_ids[t]}"
+            sell_mode = model.addVar(vtype=gp.GRB.BINARY, name=f"{name}_sell_mode[{suffix}]")
+            for side, prices, mode in (
+                    ("buy", settings.buy_prices_eur_per_mwh[t], 1 - sell_mode),
+                    ("sell", settings.sell_prices_eur_per_mwh[t], sell_mode)):
+                steps = {price: model.addVar(name=f"{name}_{side}_step[{suffix},p{price}]") for price in prices}
+                model.addConstr(gp.quicksum(steps.values()) <= product_limits[t][side] * mode,
+                                name=f"{name}_{side}_offer_limit[{suffix}]")
+                quotes[owner, t, side] = steps
+    offers = {(owner, t, side, price): variable
+        for owner in sorted(set(bid_nodes))
+        for t, representative in representatives.items()
+        for side in ("buy", "sell")
+        for price, variable in quotes[owner, representative, side].items()}
+    clearing = inputs.scenarios.auction_prices_eur_per_mwh[auction]
+    awards, gross = {}, {}
+    for s, owner in enumerate(bid_nodes):
+        for t, representative in representatives.items():
+            accepted = {side: gp.quicksum(da_step_fill(side, price, clearing[s, t],
+                settings.marginal_fill_fraction) * variable
+                for price, variable in quotes[owner, representative, side].items())
+                for side in ("buy", "sell")}
+            awards[s, t] = accepted["sell"] - accepted["buy"]
+            gross[s, t] = accepted["sell"] + accepted["buy"]
+    return {"step_offers": offers, "step_awards": awards, "step_gross_awards": gross}
 
 
 def _trading(model: Any, inputs: OptimizationInput, gp: Any) -> dict[str, Any]:
@@ -97,8 +156,12 @@ def _trading(model: Any, inputs: OptimizationInput, gp: Any) -> dict[str, Any]:
     count, intervals = np.shape(inputs.scenarios.pv_ac_mw)
     trades, positions, auction_revenue = {}, {}, {}
     auction_order = ordered_auctions(inputs)
+    stepped = inputs.stepped_auction
+    step_bids = _step_bids(model, inputs, gp)
     # Create the trade variables for `auction` from `auction_order`.
     for auction in auction_order:
+        if auction == stepped:
+            continue
         # Create the trade variables for `node` from `sorted(set(inputs.tree.bid_nodes[auction]))`.
         for node in sorted(set(inputs.tree.bid_nodes[auction])):
             # Create the trade variables for `(t, eligible)` from `enumerate(inputs.auction_eligibility[auction])`.
@@ -125,15 +188,16 @@ def _trading(model: Any, inputs: OptimizationInput, gp: Any) -> dict[str, Any]:
             # Build the position upper, position lower constraints for `auction` from `auction_order`.
             for auction in auction_order:
                 key = (auction, inputs.tree.bid_nodes[auction][s], t)
-                # Apply the position upper, position lower constraint when `key in trades`.
-                if key in trades:
-                    expression = expression + trades[key]
-                    auction_revenue[s] += float(inputs.scenarios.auction_prices_eur_per_mwh[auction][s, t]) * trades[key]
+                quantity = step_bids["step_awards"].get((s, t)) if auction == stepped else trades.get(key)
+                # Apply revenue and POI limits to the awarded quantity in each path.
+                if quantity is not None:
+                    expression = expression + quantity
+                    auction_revenue[s] += float(inputs.scenarios.auction_prices_eur_per_mwh[auction][s, t]) * quantity
                     model.addConstr(expression <= upper, name=f"position_upper[{auction},s{s},t{t}]")
                     model.addConstr(expression >= lower, name=f"position_lower[{auction},s{s},t{t}]")
             positions[s, t] = model.addVar(lb=lower, ub=upper, name=f"net_position[s{s},t{t}]")
             model.addConstr(positions[s, t] == expression, name=f"position_sum[s{s},t{t}]")
-    return {"trades": trades, "positions": positions, "auction_revenue": auction_revenue}
+    return {"trades": trades, "positions": positions, "auction_revenue": auction_revenue, **step_bids}
 
 
 def _product_resolution_equalities(model: Any, inputs: OptimizationInput,
@@ -192,7 +256,27 @@ def _product_resolution_equalities(model: Any, inputs: OptimizationInput,
             "auction_trade_equalities": trade_equalities}
 
 
-def _settlement(model: Any, inputs: OptimizationInput, variables: dict[str, Any], gp: Any) -> dict[str, Any]:
+def validate_continuous_imbalance_split(inputs: OptimizationInput) -> None:
+    """Require a strict gain from cancelling equal surplus and shortfall in any leaf."""
+    if not inputs.optimize_imbalances:
+        return
+    if inputs.xbid_continuation:
+        raise ValueError("XBID continuation requires exclusive imbalance directions")
+    scenarios = inputs.scenarios
+    positive_prices = scenarios.imbalance_prices_eur_per_mwh
+    negative_prices = scenarios.imbalance_negative_prices_eur_per_mwh
+    if negative_prices is None:
+        negative_prices = positive_prices
+    cancellation_gain = 2 * inputs.imbalance_penalty_eur_per_mwh - (positive_prices - negative_prices)
+    # Cancellation keeps net delivery fixed, improves mean profit, and can only improve either CVaR term.
+    if (inputs.profit_cvar_weight == 1 or np.any(scenarios.probabilities <= 0)
+            or np.any(cancellation_gain <= 0)):
+        raise ValueError("Continuous imbalance requires cancelling a matched surplus and shortfall "
+                         "to strictly improve the objective in every scenario")
+
+
+def _settlement(model: Any, inputs: OptimizationInput, variables: dict[str, Any], gp: Any,
+                *, continuous_imbalance: bool) -> dict[str, Any]:
     """Optionally optimize deviations; otherwise require interval delivery exactly."""
     count, intervals = np.shape(inputs.scenarios.pv_ac_mw)
     positive, negative, sign, imported = {}, {}, {}, {}
@@ -212,7 +296,8 @@ def _settlement(model: Any, inputs: OptimizationInput, variables: dict[str, Any]
                                 name=f"contracted_delivery[s{s},t{t}]")
             else:
                 _imbalance_interval(model, inputs, variables, gp, s, t, duration,
-                    positive, negative, sign, cashflow, penalty, negative_prices)
+                    positive, negative, sign, cashflow, penalty, negative_prices,
+                    use_sign_binary=not continuous_imbalance)
             # Import fees remain physical operating costs in either mode.
             if inputs.grid_import_fee_eur_per_mwh:
                 imported[s, t] = model.addVar(ub=inputs.plant.poi_import_mw, name=f"grid_import[s{s},t{t}]")
@@ -225,7 +310,7 @@ def _settlement(model: Any, inputs: OptimizationInput, variables: dict[str, Any]
 
 
 def _imbalance_interval(model, inputs, variables, gp, s, t, duration,
-                        positive, negative, sign, cashflow, penalty, negative_prices):
+                        positive, negative, sign, cashflow, penalty, negative_prices, *, use_sign_binary):
     """Build the optional signed deviation split for one scenario and interval."""
     # Grid energy and contracted energy share the same asymmetric POI range.
     positive_bound = negative_bound = (inputs.plant.poi_export_mw + inputs.plant.poi_import_mw) * duration
@@ -235,12 +320,24 @@ def _imbalance_interval(model, inputs, variables, gp, s, t, duration,
         negative_bound = min(negative_bound, inputs.imbalance_limit_mwh)
     positive[s, t] = model.addVar(ub=positive_bound, name=f"imbalance_positive[s{s},t{t}]")
     negative[s, t] = model.addVar(ub=negative_bound, name=f"imbalance_negative[s{s},t{t}]")
-    sign[s, t] = model.addVar(vtype=gp.GRB.BINARY, name=f"imbalance_sign[s{s},t{t}]")
-    model.addConstr(positive[s, t] <= positive_bound * sign[s, t], name=f"imbalance_positive_only[s{s},t{t}]")
-    model.addConstr(negative[s, t] <= negative_bound * (1 - sign[s, t]), name=f"imbalance_negative_only[s{s},t{t}]")
+    if use_sign_binary:
+        sign[s, t] = model.addVar(vtype=gp.GRB.BINARY, name=f"imbalance_sign[s{s},t{t}]")
+        model.addConstr(positive[s, t] <= positive_bound * sign[s, t], name=f"imbalance_positive_only[s{s},t{t}]")
+        model.addConstr(negative[s, t] <= negative_bound * (1 - sign[s, t]), name=f"imbalance_negative_only[s{s},t{t}]")
     model.addConstr(positive[s, t] - negative[s, t] == variables["grid"][s, t] * duration - variables["positions"][s, t], name=f"settlement_balance[s{s},t{t}]")
     cashflow[s] += float(inputs.scenarios.imbalance_prices_eur_per_mwh[s, t]) * positive[s, t] - float(negative_prices[s, t]) * negative[s, t]
     penalty[s] += inputs.imbalance_penalty_eur_per_mwh * (positive[s, t] + negative[s, t])
+    # Expected saving versus settling the whole residual. Corrections can only shrink it.
+    if inputs.xbid_continuation:
+        prices = (float(inputs.scenarios.imbalance_prices_eur_per_mwh[s, t]), float(negative_prices[s, t]))
+        for direction, residual, settlement_price, profile in zip((1, -1), (positive[s, t], negative[s, t]),
+                prices, inputs.xbid_continuation[t]):
+            probability, capacity, price = profile
+            margin = inputs.imbalance_penalty_eur_per_mwh + direction * (price - settlement_price)
+            if probability > 0 and capacity > 0 and margin > 0:
+                corrected = model.addVar(ub=capacity, name=f"future_correction[{s},{t},{direction}]")
+                model.addConstr(corrected <= residual)
+                penalty[s] -= probability * margin * corrected
 
 
 def _degradation(model: Any, inputs: OptimizationInput, variables: dict[str, Any], gp: Any) -> dict[int, Any]:
@@ -271,9 +368,12 @@ def _degradation(model: Any, inputs: OptimizationInput, variables: dict[str, Any
     return costs
 
 
-def build_model(inputs: OptimizationInput, *, reduce_exact_pv_scenarios: bool = True) -> BuiltModel:
+def build_model(inputs: OptimizationInput, *, reduce_exact_pv_scenarios: bool = True,
+                continuous_imbalance: bool = False) -> BuiltModel:
     """Build one stochastic program; no data reads, fitting or plotting occur here."""
     started = perf_counter()
+    if continuous_imbalance:
+        validate_continuous_imbalance_split(inputs)
     original_inputs = None
     if reduce_exact_pv_scenarios:
         reduced = reduce_exact_pv(inputs)
@@ -288,7 +388,7 @@ def build_model(inputs: OptimizationInput, *, reduce_exact_pv_scenarios: bool = 
         raise SolverUnavailableError(f"Gurobi environment/license unavailable: {error}") from error
     variables = _physical(model, inputs, gp)
     commercial = _trading(model, inputs, gp)
-    variables.update({key: commercial[key] for key in ("trades", "positions")})
+    variables.update({key: component for key, component in commercial.items() if key != "auction_revenue"})
     variables["product_resolution_constraints"] = _product_resolution_equalities(model, inputs, variables)
     # Contracts must be backed by planned net AC energy when this policy is
     # enabled. Native-hour balancing preserves natural quarter-hour PV variation.
@@ -303,7 +403,7 @@ def build_model(inputs: OptimizationInput, *, reduce_exact_pv_scenarios: bool = 
                 model.addConstr(gp.quicksum(variables["grid"][s, t] * inputs.grid.delta_hours[t]
                     - variables["positions"][s, t] for t in group) == 0,
                     name=f"planned_delivery_balance[s{s},g{group_index}]")
-    settlement = _settlement(model, inputs, variables, gp)
+    settlement = _settlement(model, inputs, variables, gp, continuous_imbalance=continuous_imbalance)
     variables.update({key: settlement[key] for key in ("imbalance_positive", "imbalance_negative", "imbalance_sign")})
     components = {"auction_revenue": commercial["auction_revenue"], "imbalance_cashflow": settlement["imbalance_cashflow"], "imbalance_penalty": settlement["imbalance_penalty"], "battery_degradation_cost": _degradation(model, inputs, variables, gp), "other_costs": settlement["other_costs"],
         "transaction_fees": build_transaction_fees(model, inputs, variables, gp)}
@@ -313,6 +413,18 @@ def build_model(inputs: OptimizationInput, *, reduce_exact_pv_scenarios: bool = 
     profit = {s: components["auction_revenue"][s] + components["imbalance_cashflow"][s] - components["imbalance_penalty"][s] - components["battery_degradation_cost"][s] - components["other_costs"][s] - components["transaction_fees"][s] for s in range(len(inputs.scenarios.scenario_ids))}
     components["operating_profit"] = profit
     objective = gp.quicksum(float(probability) * profit[s] for s, probability in enumerate(inputs.scenarios.probabilities))
+    if inputs.profit_cvar_weight:
+        # Lower-tail profit is the negative of upper-tail loss.
+        threshold = model.addVar(lb=-gp.GRB.INFINITY, name="profit_loss_cvar_threshold_eur")
+        excess = {}
+        for s in profit:
+            excess[s] = model.addVar(name=f"profit_loss_cvar_excess_s{s}")
+            model.addConstr(excess[s] >= -profit[s] - threshold, name=f"profit_loss_cvar_tail_s{s}")
+        loss_cvar = threshold + gp.quicksum(float(inputs.scenarios.probabilities[s]) * excess[s]
+            for s in profit) / (1.0 - inputs.profit_cvar_confidence)
+        objective = (1 - inputs.profit_cvar_weight) * objective - inputs.profit_cvar_weight * loss_cvar
+        variables["profit_loss_cvar_threshold"] = threshold
+        variables["profit_loss_cvar_excess"] = excess
     if inputs.imbalance_cvar_weight_eur_per_mwh:
         # The CVaR epigraph applies to total absolute imbalance energy per scenario.
         threshold = model.addVar(lb=0.0, name="imbalance_cvar_threshold_mwh")
@@ -409,6 +521,10 @@ def solve_model(built: BuiltModel, settings: SolverSettings | None = None) -> Op
     diagnostics["sunk_transaction_fees_eur"] = (
         inputs.market.transaction_fee_state or inputs.transaction_fees.initial_state).cumulative_fees_eur
     diagnostics["optimization_imbalances_enabled"] = inputs.optimize_imbalances
+    diagnostics["imbalance_sign_binary_count"] = len(built.variables["imbalance_sign"])
+    diagnostics["soc_constraint"] = inputs.soc_constraint
+    diagnostics["profit_cvar_weight"] = inputs.profit_cvar_weight
+    diagnostics["profit_cvar_confidence"] = inputs.profit_cvar_confidence
     diagnostics["product_resolution_constraints"] = built.variables.get(
         "product_resolution_constraints", {"dispatch_groups": 0, "dispatch_equalities": 0,
             "da_trade_equalities": 0, "auction_trade_equalities": {}})
@@ -442,6 +558,11 @@ def solve_model(built: BuiltModel, settings: SolverSettings | None = None) -> Op
     for source, destination in (("energy", "energy_mwh"), ("grid", "grid_mw"), ("positions", "net_position_mwh")):
         length = intervals + 1 if source == "energy" else intervals
         result.arrays[destination] = np.array([[variable[source][s, t].X for t in range(length)] for s in range(count)])
+    if inputs.soc_constraint == "average":
+        energy = result.arrays["energy_mwh"]
+        battery = inputs.plant.battery
+        diagnostics["planned_soc_lower_excursion_mwh"] = float(np.max(battery.energy_min_mwh - energy, initial=0))
+        diagnostics["planned_soc_upper_excursion_mwh"] = float(np.max(energy - battery.maximum_energy, initial=0))
     # When `inputs.degradation.mode == 'xu_segmented'`, set `segments` using `inputs.degradation.segment_count`.
     if inputs.degradation.mode == "xu_segmented":
         segments = inputs.degradation.segment_count
@@ -473,10 +594,29 @@ def solve_model(built: BuiltModel, settings: SolverSettings | None = None) -> Op
         result.arrays[destination] = (np.array([[variable[source][s, t].X for t in range(intervals)] for s in range(count)])
             if inputs.optimize_imbalances else np.maximum(direction * result.arrays["imbalance_mwh"], 0))
     result.trades = {(auction, node, inputs.grid.interval_ids[t]): item.X for (auction, node, t), item in variable["trades"].items()}
+    stepped = inputs.stepped_auction
+    if stepped is not None:
+        steps = tuple(DABidStep(node, inputs.grid.interval_ids[t], side, price, offer.X)
+            for (node, t, side, price), offer in variable["step_offers"].items())
+        setattr(result, f"{stepped.lower()}_bid_steps", steps)
+        awards = np.zeros((count, intervals))
+        for (s, t), expression in variable["step_awards"].items():
+            awards[s, t] = expression.getValue()
+        result.arrays[f"{stepped.lower()}_awarded_mwh"] = awards
     # When `inputs.transaction_fees.mode != 'none'`, set `diagnostics['transaction_fees_by_scenario']` using `scenario_fee_details(inputs, result.trades)`.
     if inputs.transaction_fees.mode != "none":
-        diagnostics["transaction_fees_by_scenario"] = scenario_fee_details(inputs, result.trades)
+        diagnostics["transaction_fees_by_scenario"] = scenario_fee_details(
+            inputs, result.trades, da_awarded_mwh=result.arrays.get("da_awarded_mwh"),
+            ida1_awarded_mwh=result.arrays.get("ida1_awarded_mwh"),
+            ida2_awarded_mwh=result.arrays.get("ida2_awarded_mwh"), ida3_awarded_mwh=result.arrays.get("ida3_awarded_mwh"))
     result.components = {name: np.array([expression[s].getValue() for s in range(count)]) for name, expression in built.components.items()}
+    if inputs.profit_cvar_weight:
+        threshold = variable["profit_loss_cvar_threshold"].X
+        excess = np.array([variable["profit_loss_cvar_excess"][s].X for s in range(count)])
+        diagnostics["profit_loss_cvar_threshold_eur"] = float(threshold)
+        diagnostics["profit_loss_cvar_excess_eur"] = excess.tolist()
+        diagnostics["profit_lower_cvar_eur"] = -float(threshold + inputs.scenarios.probabilities @ excess
+            / (1.0 - inputs.profit_cvar_confidence))
     diagnostics["objective_at_extracted_solution_eur"] = float(model.getObjective().getValue())
     result.objective_eur = float(model.ObjVal)
     if built.original_inputs is not None:

@@ -224,6 +224,13 @@ class XbidMarket:
     def available_mwh(self, cutoff, product_start, side):
         return self.available_lots(cutoff, product_start, side) * LOT_MWH
 
+    def available_depth_and_price(self, cutoff, product_start, side):
+        """Return eligible MWh and lot-weighted price without consuming historical legs."""
+        indices, _ = self._candidates(_utc(cutoff), _utc(product_start), side)
+        lots = self._lots[indices]
+        volume = lots.sum() * LOT_MWH
+        return volume, float(np.average(self._prices[indices], weights=lots)) if volume else 0.0
+
     def match(self, cutoff, product_start, signed_mwh):
         """Positive sales consume prior buy-side awards. Return one row per fill."""
         requested_lots = round(abs(quantize_mwh(signed_mwh)) / LOT_MWH)

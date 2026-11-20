@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..domain import OptimizationInput, OptimizationResult, ValidationReport
+from .da_bidding import da_product_representatives, da_step_fill, step_offer_limits_mwh
 from .degradation import evaluate_xu_dispatch, initial_segment_energy, xu_segment_parameters
 from .market_regime import configured_auction_product_groups, configured_dispatch_groups, market_product_groups, ordered_auctions
 from ..transaction_fees import scenario_fee_details
@@ -11,12 +12,23 @@ from ..transaction_fees import scenario_fee_details
 
 def evaluate_components(inputs: OptimizationInput, arrays: dict[str, np.ndarray], trades: dict[tuple[str, str, str], float],
                         *, use_imbalance_split: bool = False,
-                        use_aging_surrogate: bool = False) -> dict[str, np.ndarray]:
+                        use_aging_surrogate: bool = False,
+                        da_awarded_mwh: np.ndarray | None = None,
+                        ida1_awarded_mwh: np.ndarray | None = None,
+                        ida2_awarded_mwh: np.ndarray | None = None, ida3_awarded_mwh: np.ndarray | None = None) -> dict[str, np.ndarray]:
     """Evaluate actual signed settlement and AC throughput without solver expressions."""
     count = len(inputs.scenarios.scenario_ids)
     revenue = np.zeros(count)
+    awards = {"DA": da_awarded_mwh, "IDA1": ida1_awarded_mwh, "IDA2": ida2_awarded_mwh, "IDA3": ida3_awarded_mwh}
+    stepped = inputs.stepped_auction
+    if stepped is not None and awards[stepped] is None:
+        awards[stepped] = arrays[f"{stepped.lower()}_awarded_mwh"]
     # Evaluate actual signed settlement and AC throughput without solver expressions for each `(auction, eligible)` in `inputs.auction_eligibility.items()`.
     for auction, eligible in inputs.auction_eligibility.items():
+        awarded = awards.get(auction)
+        if awarded is not None:
+            revenue += np.sum(awarded * inputs.scenarios.auction_prices_eur_per_mwh[auction], axis=1)
+            continue
         # Evaluate actual signed settlement and AC throughput without solver expressions for each `s` in `range(count)`.
         for s in range(count):
             owner = inputs.tree.bid_nodes[auction][s]
@@ -36,6 +48,13 @@ def evaluate_components(inputs: OptimizationInput, arrays: dict[str, np.ndarray]
     negative = arrays["imbalance_negative_mwh"] if use_imbalance_split else np.maximum(-imbalance, 0)
     settlement = np.sum(positive * inputs.scenarios.imbalance_prices_eur_per_mwh - negative * negative_prices, axis=1)
     penalty = (positive + negative).sum(axis=1) * inputs.imbalance_penalty_eur_per_mwh
+    if inputs.xbid_continuation:
+        for t, sides in enumerate(inputs.xbid_continuation):
+            for direction, residual, settlement_price, profile in zip((1, -1), (positive[:, t], negative[:, t]),
+                    (inputs.scenarios.imbalance_prices_eur_per_mwh[:, t], negative_prices[:, t]), sides):
+                probability, capacity, price = profile
+                margin = np.maximum(0, inputs.imbalance_penalty_eur_per_mwh + direction * (price - settlement_price))
+                penalty -= probability * margin * np.minimum(capacity, residual)
     # When `not inputs.optimize_imbalances`, set `(settlement, penalty)` using `(np.zeros(count), np.zeros(count))`.
     if not inputs.optimize_imbalances:
         settlement, penalty = np.zeros(count), np.zeros(count)
@@ -73,8 +92,52 @@ def evaluate_components(inputs: OptimizationInput, arrays: dict[str, np.ndarray]
                 starts=inputs.grid.starts)["degradation_eur"] for s in range(count)])
     fees = np.sum(np.maximum(-arrays["grid_mw"], 0) * inputs.grid.delta_hours, axis=1) * inputs.grid_import_fee_eur_per_mwh
     transaction_fees = (np.zeros(count) if inputs.transaction_fees.mode == "none" else
-        np.array([item["transaction_fee_eur"] for item in scenario_fee_details(inputs, trades)]))
+        np.array([item["transaction_fee_eur"] for item in scenario_fee_details(
+            inputs, trades, da_awarded_mwh=awards["DA"], ida1_awarded_mwh=awards["IDA1"],
+            ida2_awarded_mwh=awards["IDA2"], ida3_awarded_mwh=awards["IDA3"])]))
     return {"auction_revenue": revenue, "imbalance_cashflow": settlement, "imbalance_penalty": penalty, "battery_degradation_cost": aging, "other_costs": fees, "transaction_fees": transaction_fees, "operating_profit": revenue + settlement - penalty - aging - fees - transaction_fees, "cumulative_throughput_mwh": inputs.state.cumulative_throughput_mwh + throughput, "cumulative_degradation_eur": inputs.state.cumulative_degradation_eur + aging}
+
+
+def _rebuild_step_awards(inputs, auction, steps, upper):
+    """Independently clear the node-owned orders and audit their quantities."""
+    settings = inputs.bid_step_settings
+    representatives = da_product_representatives(inputs, auction)
+    nodes = inputs.tree.bid_nodes[auction]
+    name = auction.lower()
+    products = inputs.grid.interval_ids
+    levels = {"buy": settings.buy_prices_eur_per_mwh, "sell": settings.sell_prices_eur_per_mwh}
+    limits = step_offer_limits_mwh(inputs, auction)
+    allowed = {(owner, products[t], side, price) for owner in set(nodes)
+        for t in representatives for side in levels for price in levels[side][t]}
+    offered = {}
+    for step in steps:
+        key = (step.node_id, step.product_id, step.side, step.price_eur_per_mwh)
+        if key not in allowed or key in offered or not np.isfinite(step.quantity_mwh):
+            raise ValueError(f"{auction} step is repeated, nonfinite or outside its submission node and price candidates")
+        offered[key] = step.quantity_mwh
+        upper(f"{name}_offer_lower_mwh", -step.quantity_mwh)
+    for owner in set(nodes):
+        for t, first in representatives.items():
+            totals = {}
+            for side in levels:
+                totals[side] = sum(offered.get((owner, products[t], side, price), 0.0)
+                                   for price in levels[side][t])
+                upper(f"{name}_{side}_offer_limit_mwh", totals[side] - limits[side][t])
+                if t != first:
+                    for price in levels[side][t]:
+                        difference = (offered.get((owner, products[t], side, price), 0.0)
+                                      - offered.get((owner, products[first], side, price), 0.0))
+                        upper(f"{name}_native_step_mwh", abs(difference))
+            upper(f"{name}_simultaneous_sides_mwh", min(totals.values()))
+    clearing_prices = inputs.scenarios.auction_prices_eur_per_mwh[auction]
+    awards = np.zeros_like(clearing_prices, dtype=float)
+    for s, owner in enumerate(nodes):
+        for t in representatives:
+            for side, sign in (("buy", -1), ("sell", 1)):
+                awards[s, t] += sign * sum(offered.get((owner, products[t], side, price), 0.0)
+                    * da_step_fill(side, price, clearing_prices[s, t], settings.marginal_fill_fraction)
+                    for price in levels[side][t])
+    return awards
 
 
 def validate_solution(inputs: OptimizationInput, result: OptimizationResult, tolerance: float = 1e-6,
@@ -105,6 +168,15 @@ def validate_solution(inputs: OptimizationInput, result: OptimizationResult, tol
         return ValidationReport(False, {}, None, (f"No incumbent: {result.status}",))
     count, intervals = np.shape(inputs.scenarios.pv_ac_mw)
     required = {"charge_mw": (count, intervals), "discharge_mw": (count, intervals), "mode_charge": (count, intervals), "curtailment_mw": (count, intervals), "pv_injection_mw": (count, intervals), "grid_mw": (count, intervals), "net_position_mwh": (count, intervals), "energy_mwh": (count, intervals + 1), "imbalance_mwh": (count, intervals), "imbalance_positive_mwh": (count, intervals), "imbalance_negative_mwh": (count, intervals)}
+    stepped = inputs.stepped_auction
+    step_results = {"DA": result.da_bid_steps, "IDA1": result.ida1_bid_steps, "IDA2": result.ida2_bid_steps, "IDA3": result.ida3_bid_steps}
+    # Reject award arrays or steps for auctions modeled with fixed quantities.
+    for auction, steps in step_results.items():
+        award_key = f"{auction.lower()}_awarded_mwh"
+        if auction == stepped:
+            required[award_key] = (count, intervals)
+        elif steps or award_key in result.arrays:
+            return ValidationReport(False, {}, None, (f"{auction} curve output in fixed-quantity model",))
     # When `inputs.degradation.mode == 'xu_segmented'`, set `segments` using `inputs.degradation.segment_count`.
     if inputs.degradation.mode == "xu_segmented":
         segments = inputs.degradation.segment_count
@@ -253,6 +325,10 @@ def validate_solution(inputs: OptimizationInput, result: OptimizationResult, tol
             equality(f"boundary_available_capacity_soc_{boundary}", energy[:, boundary] - capacity[:, boundary] * percentage / 100)
         for boundary, percentage in inputs.minimum_soc_percent_by_boundary.items():
             upper(f"boundary_available_capacity_floor_{boundary}", capacity[:, boundary] * percentage / 100 - energy[:, boundary])
+    elif inputs.soc_constraint == "average":
+        mean_energy = inputs.scenarios.probabilities @ energy
+        upper("average_energy_upper_mwh", mean_energy - battery.maximum_energy)
+        upper("average_energy_lower_mwh", battery.energy_min_mwh - mean_energy)
     else:
         upper("energy_upper_mwh", energy - battery.maximum_energy)
         upper("energy_lower_mwh", battery.energy_min_mwh - energy)
@@ -308,10 +384,22 @@ def validate_solution(inputs: OptimizationInput, result: OptimizationResult, tol
         except ValueError:
             errors["xu_dispatch_evaluable"] = float("inf")
     # Rebuild contractual positions from the immutable accepted-trade ledger.
-    expected_keys = {(auction, owner, product) for auction, eligible in inputs.auction_eligibility.items() for owner in inputs.tree.bid_nodes[auction] for t, product in enumerate(inputs.grid.interval_ids) if eligible[t]}
+    expected_keys = {(auction, owner, product) for auction, eligible in inputs.auction_eligibility.items()
+        if auction != stepped
+        for owner in inputs.tree.bid_nodes[auction] for t, product in enumerate(inputs.grid.interval_ids) if eligible[t]}
     # Return the selected result for this condition.
     if set(result.trades) != expected_keys or any(not np.isfinite(value) for value in result.trades.values()):
         return ValidationReport(False, errors, None, ("Trade keys differ from actionable node/products or contain nonfinite values",))
+    step_awards = None
+    if stepped is not None:
+        name = stepped.lower()
+        try:
+            step_awards = _rebuild_step_awards(inputs, stepped, step_results[stepped], upper)
+        except ValueError as error:
+            return ValidationReport(False, errors, None, (str(error),))
+        equality(f"{name}_awarded_mwh", step_awards - arrays[f"{name}_awarded_mwh"])
+        upper(f"{name}_awarded_export_mwh", step_awards - inputs.plant.poi_export_mw * delta)
+        upper(f"{name}_awarded_import_mwh", -step_awards - inputs.plant.poi_import_mw * delta)
     product_indices = {product: index for index, product in enumerate(inputs.grid.interval_ids)}
     # Recompute balances, signs, sharing and accounting independently of Gurobi for each `((auction, _owner, product), value)` in `result.trades.items()`.
     for (auction, _owner, product), value in result.trades.items():
@@ -351,7 +439,8 @@ def validate_solution(inputs: OptimizationInput, result: OptimizationResult, tol
             for t, product in enumerate(inputs.grid.interval_ids):
                 # When `inputs.auction_eligibility[auction][t]`, set `positions[s, t]` using `result.trades[auction, inputs.tree.bid_nodes[auction][s], product]`.
                 if inputs.auction_eligibility[auction][t]:
-                    positions[s, t] += result.trades[auction, inputs.tree.bid_nodes[auction][s], product]
+                    positions[s, t] += (step_awards[s, t] if auction == stepped
+                                        else result.trades[auction, inputs.tree.bid_nodes[auction][s], product])
         upper(f"cumulative_poi_export_after_{auction}_mwh", positions - inputs.plant.poi_export_mw * delta)
         upper(f"cumulative_poi_import_after_{auction}_mwh", -positions - inputs.plant.poi_import_mw * delta)
     equality("contractual_position_mwh", positions - arrays["net_position_mwh"])
@@ -396,14 +485,16 @@ def validate_solution(inputs: OptimizationInput, result: OptimizationResult, tol
         if inputs.scenarios.provenance.get("pv_recourse_equal_observation", False):
             observed = {}
             for s, value in enumerate(inputs.scenarios.pv_ac_mw[:, t]):
-                if float(value) in observed:
-                    equality(f"pv_feedback_{t}_{s}", curtailment[s, t] - curtailment[observed[float(value)], t])
+                key = (inputs.tree.control_nodes[s][t], float(value))
+                if key in observed:
+                    equality(f"pv_feedback_{t}_{s}", curtailment[s, t] - curtailment[observed[key], t])
                 else:
-                    observed[float(value)] = s
+                    observed[key] = s
     try:
-        physical_components = evaluate_components(inputs, replay_arrays, result.trades)
+        awards = {f"{stepped.lower()}_awarded_mwh": step_awards} if stepped is not None else {}
+        physical_components = evaluate_components(inputs, replay_arrays, result.trades, **awards)
         components = evaluate_components(inputs, arrays, result.trades,
-            use_imbalance_split=True, use_aging_surrogate=True)
+            use_imbalance_split=True, use_aging_surrogate=True, **awards)
     except ValueError as error:
         return ValidationReport(False, errors, None, (f"Cannot evaluate degradation: {error}",))
     # Recompute balances, signs, sharing and accounting independently of Gurobi for each `(name, values)` in `result.components.items()`.
@@ -414,6 +505,17 @@ def validate_solution(inputs: OptimizationInput, result: OptimizationResult, tol
                 return ValidationReport(False, errors, None, (f"Nonfinite objective component: {name}",))
             monetary_equality(f"component_{name}_eur", values, components[name])
     objective = float(np.dot(inputs.scenarios.probabilities, components["operating_profit"]))
+    if inputs.profit_cvar_weight:
+        threshold = result.diagnostics.get("profit_loss_cvar_threshold_eur")
+        excess = np.asarray(result.diagnostics.get("profit_loss_cvar_excess_eur"), dtype=float)
+        losses = -components["operating_profit"]
+        if threshold is None or not np.isfinite(threshold) or excess.shape != losses.shape or not np.isfinite(excess).all():
+            return ValidationReport(False, errors, None, ("Invalid profit CVaR epigraph values",))
+        upper("profit_cvar_excess_lower_eur", -excess)
+        upper("profit_cvar_epigraph_eur", losses - float(threshold) - excess)
+        loss_cvar = float(threshold + inputs.scenarios.probabilities @ excess
+                          / (1.0 - inputs.profit_cvar_confidence))
+        objective = (1 - inputs.profit_cvar_weight) * objective - inputs.profit_cvar_weight * loss_cvar
     if inputs.imbalance_cvar_weight_eur_per_mwh:
         # Validate the returned CVaR epigraph, including time-limit incumbents
         # whose threshold and excess variables need not minimize CVaR exactly.

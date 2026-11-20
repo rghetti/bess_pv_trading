@@ -604,7 +604,7 @@ class DegradationSettings:
         finite_nonnegative(self.cost_eur_per_mwh_throughput, "degradation cost")
         # Enforce the input contract: Unknown degradation mode; use constant_throughput or Xu xu_segmented.
         if self.mode not in {"constant_throughput", "xu_segmented", "naumann_lfp", "linear_soh", "linear_soh_fixed"}:
-            raise ValueError("Unknown degradation mode")
+            raise ValueError("Unknown degradation mode (use xu_segmented for Xu degradation)")
         # Attach the published opt-in prior without changing legacy mode defaults.
         if isinstance(self.naumann, Mapping):
             object.__setattr__(self, "naumann", NaumannSettings(**self.naumann))
@@ -679,6 +679,35 @@ class SolverSettings:
 
 
 @dataclass(frozen=True)
+class DABidSettings:
+    """Fixed limit-price candidates by dispatch interval for one auction submission."""
+    buy_prices_eur_per_mwh: tuple[tuple[float, ...], ...]
+    sell_prices_eur_per_mwh: tuple[tuple[float, ...], ...]
+    marginal_fill_fraction: float = 1.0
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.marginal_fill_fraction <= 1:
+            raise ValueError("Marginal fill fraction must be between zero and one")
+        for field_name in ("buy_prices_eur_per_mwh", "sell_prices_eur_per_mwh"):
+            prices = tuple(tuple(float(price) for price in levels) for levels in getattr(self, field_name))
+            for levels in prices:
+                if (len(levels) > 4 or len(set(levels)) != len(levels)
+                        or any(not np.isfinite(price) or round(price, 2) != price for price in levels)):
+                    raise ValueError("Stepped bids allow up to four distinct cent-denominated prices per side")
+            object.__setattr__(self, field_name, prices)
+
+
+@dataclass(frozen=True)
+class DABidStep:
+    """A submitted step's auction owner and allocated dispatch-interval volume."""
+    node_id: str
+    product_id: str
+    side: str
+    price_eur_per_mwh: float
+    quantity_mwh: float
+
+
+@dataclass(frozen=True)
 class OptimizationInput:
     """Fully in-memory residual optimization; no hidden I/O or forecasting."""
     grid: DeliveryGrid
@@ -719,6 +748,33 @@ class OptimizationInput:
     minimum_soc_percent_by_boundary: Mapping[int, float] = field(default_factory=dict)
     # Allow only explicitly configured numerical residuals in carried commitments.
     position_validation_tolerance_mwh: float = 1e-8
+    da_bid_settings: DABidSettings | None = None
+    soc_constraint: str = "pathwise"
+    profit_cvar_weight: float = 0.0
+    profit_cvar_confidence: float = 0.90
+    ida1_bid_settings: DABidSettings | None = None
+    ida2_bid_settings: DABidSettings | None = None
+    ida3_bid_settings: DABidSettings | None = None
+    # Per interval, sell and buy opportunities each store liquidity probability, depth and price.
+    xbid_continuation: tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...] = ()
+
+    @property
+    def stepped_auction(self) -> str | None:
+        """Name the auction whose awards depend on submitted price steps."""
+        if self.da_bid_settings is not None:
+            return "DA"
+        if self.ida1_bid_settings is not None:
+            return "IDA1"
+        if self.ida2_bid_settings is not None:
+            return "IDA2"
+        if self.ida3_bid_settings is not None:
+            return "IDA3"
+        return None
+
+    @property
+    def bid_step_settings(self) -> DABidSettings | None:
+        """Return the price grid for the single stepped auction in this solve."""
+        return self.da_bid_settings or self.ida1_bid_settings or self.ida2_bid_settings or self.ida3_bid_settings
 
     def __post_init__(self) -> None:
         # Validate fee state only when the optimization includes transaction fees.
@@ -743,6 +799,20 @@ class OptimizationInput:
             raise ValueError("Imbalance CVaR confidence must be strictly between zero and one")
         if self.imbalance_cvar_weight_eur_per_mwh and not self.optimize_imbalances:
             raise ValueError("Imbalance CVaR requires optimized imbalances")
+        if self.xbid_continuation:
+            profile = np.asarray(self.xbid_continuation, dtype=float)
+            if (not self.optimize_imbalances or profile.shape != (len(self.grid.interval_ids), 2, 3)
+                    or not np.isfinite(profile).all() or np.any(profile[:, :, 1] < 0)
+                    or np.any((profile[:, :, 0] < 0) | (profile[:, :, 0] > 1))):
+                raise ValueError("Invalid XBID correction probabilities, depths or prices for the planning grid")
+        if self.soc_constraint not in ("pathwise", "average"):
+            raise ValueError("SOC constraint must be pathwise or average")
+        if self.soc_constraint == "average" and self.degradation.mode == "xu_segmented":
+            raise ValueError("Average SOC requires the throughput degradation model")
+        if not 0 <= self.profit_cvar_weight < 1:
+            raise ValueError("Profit CVaR weight must be between zero inclusive and one exclusive")
+        if not 0 < self.profit_cvar_confidence < 1:
+            raise ValueError("Profit CVaR confidence must be strictly between zero and one")
         # A configured imbalance cap must be a valid nonnegative energy quantity.
         if self.imbalance_limit_mwh is not None:
             finite_nonnegative(self.imbalance_limit_mwh, "imbalance limit")
@@ -880,6 +950,20 @@ class OptimizationInput:
         # Enforce the input contract: Auction eligibility mask has wrong length.
         if any(len(mask) != intervals for mask in self.auction_eligibility.values()):
             raise ValueError("Auction eligibility mask has wrong length")
+        if sum(settings is not None for settings in (
+                self.da_bid_settings, self.ida1_bid_settings, self.ida2_bid_settings, self.ida3_bid_settings)) > 1:
+            raise ValueError("A solve supports price steps for only one auction")
+        settings = self.bid_step_settings
+        if settings is not None:
+            stepped = self.stepped_auction
+            step_mask = self.auction_eligibility.get(stepped)
+            if step_mask is None or not any(step_mask):
+                raise ValueError(f"{stepped} bid settings require an actionable {stepped} submission")
+            if len(settings.buy_prices_eur_per_mwh) != intervals or len(settings.sell_prices_eur_per_mwh) != intervals:
+                raise ValueError(f"{stepped} bid price candidates must match the delivery grid")
+            if any(eligible and not (buys or sells) for eligible, buys, sells in
+                   zip(step_mask, settings.buy_prices_eur_per_mwh, settings.sell_prices_eur_per_mwh)):
+                raise ValueError(f"Each eligible {stepped} interval needs at least one bid price")
         # Enforce the input contract: Auction prices are missing.
         if not set(self.auction_eligibility).issubset(self.scenarios.auction_prices_eur_per_mwh):
             raise ValueError("Auction prices are missing")
@@ -1025,6 +1109,10 @@ class OptimizationResult:
     components: dict[str, np.ndarray] = field(default_factory=dict)
     diagnostics: dict[str, Any] = field(default_factory=dict)
     message: str = ""
+    da_bid_steps: tuple[DABidStep, ...] = ()
+    ida1_bid_steps: tuple[DABidStep, ...] = ()
+    ida2_bid_steps: tuple[DABidStep, ...] = ()
+    ida3_bid_steps: tuple[DABidStep, ...] = ()
 
 
 @dataclass(frozen=True)

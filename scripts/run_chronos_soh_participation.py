@@ -158,9 +158,15 @@ def audit_case(destination, config):
         raise ValueError("Ledger audit found auction cash different from executed quantity times clearing price")
     submitted = pd.to_datetime(trades.submission_time, utc=True)
     published = pd.to_datetime(trades.publication_time, utc=True)
-    if (published <= submitted).any():
+    is_xbid = trades.get("auction", pd.Series("", index=trades.index)).eq("XBID")
+    if (published < submitted).any() or (published.eq(submitted) & ~is_xbid).any():
         raise ValueError("Ledger audit found clearing publication before submission")
-    booked = trades.groupby("delivery_day").cashflow_eur.sum()
+    xbid_cash = dispatch.get("xbid_cashflow_eur", pd.Series(0.0, index=dispatch.index))
+    xbid_by_day = trades.loc[is_xbid].groupby("delivery_day").cashflow_eur.sum()
+    observed = xbid_cash.groupby(dispatch.delivery_day).sum()
+    if not tolerance.close(xbid_by_day.reindex(observed.index, fill_value=0), observed, monetary=True).all():
+        raise ValueError("Ledger audit found unreconciled XBID cash")
+    booked = trades.loc[~is_xbid].groupby("delivery_day").cashflow_eur.sum()
     actual = dispatch.groupby("delivery_day").auction_revenue_eur.sum()
     aligned = booked.reindex(actual.index, fill_value=0)
     if not tolerance.close(aligned, actual, monetary=True).all():
@@ -171,7 +177,7 @@ def audit_case(destination, config):
     if not tolerance.close(dispatch.imbalance_mwh * dispatch.imbalance_price_eur_mwh,
                            dispatch.imbalance_cashflow_eur, monetary=True).all():
         raise ValueError("Ledger audit found inconsistent imbalance settlement")
-    net = (dispatch.auction_revenue_eur + dispatch.imbalance_cashflow_eur - dispatch.degradation_eur
+    net = (dispatch.auction_revenue_eur + xbid_cash + dispatch.imbalance_cashflow_eur - dispatch.degradation_eur
            - dispatch.import_fee_eur - dispatch.transaction_fee_eur - dispatch.imbalance_penalty_eur)
     if not tolerance.close(net, dispatch.net_profit_eur, monetary=True).all():
         raise ValueError("Ledger audit found inconsistent realized net profit")

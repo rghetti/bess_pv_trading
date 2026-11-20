@@ -173,6 +173,9 @@ class ContinuousReplay:
         self.trading = config["trading"]
         self.numerical_tolerances = continuous_tolerances(config)
         self.dispatch_policy = config["execution"].get("dispatch_policy", "track_committed_grid")
+        self.curve_benchmark = config.get("auction_steps", {}).get("enabled", False)
+        self.step_policy = self.curve_benchmark and config["auction_steps"]["policy"] != "point"
+        self.offers = {}
         self.realtime = RealtimeControl(self) if self.dispatch_policy in MPC_POLICIES | {CAUSAL_TRACKER} else None
         self.xbid = None
         if config.get("xbid", {}).get("enabled", False):
@@ -277,6 +280,7 @@ class ContinuousReplay:
                      "plan_snapshots", "solves", "projections", "event_trace", "publications",
                      "forecast_inputs", "initial_expectations", "initial_revenues"):
             setattr(self, name, checkpoint[name])
+        self.offers = checkpoint.get("auction_offers", {})
         if self.xbid is not None:
             self.xbid.restore(checkpoint["xbid"])
         self.cursor = checkpoint["event_cursor"]
@@ -309,6 +313,8 @@ class ContinuousReplay:
                 checkpoint["mpc_history_archives"] = self.realtime.history_archives
         if self.xbid is not None:
             checkpoint["xbid"] = self.xbid.checkpoint()
+        if self.step_policy:
+            checkpoint["auction_offers"] = self.offers
         _atomic_json(self.destination / "json/checkpoint.json", checkpoint)
 
     def _position(self, product):
@@ -471,7 +477,7 @@ class ContinuousReplay:
             "pv_forecast_vintage_utc": bundle.forecast_vintage.isoformat(),
             "pv_forecast_available_at_utc": bundle.available_at.isoformat(), **model_provenance}
 
-    def _planning_inputs(self, instance, cutoff):
+    def _planning_inputs(self, instance, cutoff, *, forecast_cutoff=None):
         """Project retained operation, then construct only the target day's MILP."""
         day, event = instance.delivery_day, instance.event
         daily, offset = self.daily[day], self.day_offsets[day]
@@ -483,7 +489,8 @@ class ContinuousReplay:
         if self.state.timestamp > cutoff and not (day == self.days[0] and cutoff < pd.Timestamp(self.grid.starts[0])):
             raise ValueError("Actual state lies beyond the auction information cutoff")
         update_starts = self.starts[update_first:stop_global]
-        forecast, provenance = self._forecast(cutoff, update_starts, event.auction,
+        forecast_cutoff = cutoff if forecast_cutoff is None else forecast_cutoff
+        forecast, provenance = self._forecast(forecast_cutoff, update_starts, event.auction,
                                               causal=self.realtime is not None)
         ensemble_settings = self.config["continuous_optimization"].get("pv_ensemble", {})
         pv_policy = ensemble_settings.get("planning_policy", "envelope")
@@ -558,7 +565,7 @@ class ContinuousReplay:
         grid = DeliveryGrid(day_grid.interval_ids[first:], day_grid.starts[first:], day_grid.ends[first:])
         schedule = tuple(daily["schedule"])
         from .research_inputs import auction_price_predictions
-        prices, price_provenance = auction_price_predictions(self, day, cutoff)
+        prices, price_provenance = auction_price_predictions(self, day, forecast_cutoff)
         provenance.update(price_provenance)
         # When `self.current_only`, set `selected` using `tuple((item for item in schedule if item.auction == event.auction))`.
         if self.current_only:
@@ -856,12 +863,12 @@ class ContinuousReplay:
         """Build the planning model using the standard exact-PV reduction."""
         return build_model(inputs)
 
-    def _submit(self, event):
+    def _submit(self, event, *, dispatch_after_award=False, retry_inputs=None):
         """Submit one immutable order and scope every change to its delivery book."""
         instance, cutoff = event.payload, event.at
         day, auction = instance.delivery_day, instance.event.auction
         # Enforce the input contract: Duplicate continuous submission `day`/`auction`.
-        if auction in self.submitted[day]:
+        if not dispatch_after_award and (auction in self.submitted[day] or auction in self.offers.get(day, {})):
             raise RuntimeError(f"Duplicate continuous submission {day}/{auction}")
         frozen = self.prepared.get("frozen_commitments")
         if frozen is not None:
@@ -893,12 +900,26 @@ class ContinuousReplay:
                 "submitted_product_count": len(quantities)}
         if self.progress and self.config["continuous_optimization"].get("ida3_next_day_horizon", False):
             self.progress(f"Starting auction optimization for {day}/{auction}")
-        inputs, diagnostic = self._planning_inputs(instance, cutoff)
+        if retry_inputs is not None:
+            inputs, diagnostic = retry_inputs
+        elif dispatch_after_award:
+            inputs, diagnostic = self._planning_inputs(instance, cutoff, forecast_cutoff=instance.event.submission_at)
+            diagnostic["solve_role"] = "award_dispatch"
+        else:
+            inputs, diagnostic = self._planning_inputs(instance, cutoff)
+            if self.step_policy:
+                from .auction_step_policy import auction_inputs
+                inputs = auction_inputs(inputs, self.config, self.daily[day], instance.event,
+                    self.prepared.get("correction_profile", {}))
+        planning_diagnostic = diagnostic.copy()
         built = self._build_model(inputs)
         diagnostic.update(trade_variable_count=len(built.variables["trades"]),
             trade_variable_counts_by_auction={name: sum(key[0] == name for key in built.variables["trades"])
                 for name in inputs.auction_eligibility})
         settings = dict(self.config["solver"])
+        if retry_inputs is not None:
+            settings.update(feasibility_tolerance=1e-9, integrality_tolerance=1e-9)
+            diagnostic["numerical_validation_retry"] = True
         name = f"{day}_{auction}_{cutoff.strftime('%Y%m%dT%H%M%SZ')}"
         # Export LP files only when the study explicitly requests them.
         if self.config["experiment_outputs"].get("save_model_files", False):
@@ -1000,6 +1021,9 @@ class ContinuousReplay:
         # Enforce the input contract: Continuous solution validation failed: `validation.violations`.
         if not validation.valid:
             self._save_attempts()
+            if self.step_policy and retry_inputs is None:
+                return self._submit(event, dispatch_after_award=dispatch_after_award,
+                    retry_inputs=(inputs, planning_diagnostic))
             raise RuntimeError(f"Continuous solution validation failed: {validation.violations}")
         midnight_boundaries = (set(inputs.minimum_energy_mwh_by_boundary)
             | set(inputs.target_energy_mwh_by_boundary)
@@ -1020,14 +1044,26 @@ class ContinuousReplay:
         if day not in self.initial_expectations:
             self.initial_expectations[day] = float(result.objective_eur)
             self.initial_revenues[day] = diagnostic["expected_auction_revenue_eur"]
-        owners = inputs.tree.bid_nodes[auction]
-        # Enforce the input contract: Current continuous auction order is not shared at its cutoff.
-        if len(set(owners)) != 1:
-            raise RuntimeError("Current continuous auction order is not shared at its cutoff")
-        owner = owners[0]
-        quantities = {product: float(quantity) for (name, node, product), quantity in result.trades.items()
-            if name == auction and node == owner}
-        self._commit_quantities(day, auction, cutoff, quantities)
+        if self.step_policy and not dispatch_after_award:
+            if inputs.stepped_auction:
+                steps = getattr(result, f"{auction.lower()}_bid_steps")
+                self.offers.setdefault(day, {})[auction] = [asdict(step) for step in steps if step.quantity_mwh > 0]
+            else:
+                owner = inputs.tree.bid_nodes[auction][0]
+                fixed = {product: float(q) for (name, node, product), q in result.trades.items()
+                    if name == auction and node == owner}
+                self._commit_quantities(day, auction, cutoff, fixed)
+            self._save_attempts()
+            return
+        if dispatch_after_award:
+            quantities = self.submitted[day][auction]
+        else:
+            owners = inputs.tree.bid_nodes[auction]
+            if len(set(owners)) != 1:
+                raise RuntimeError("Current continuous auction order is not shared at its cutoff")
+            quantities = {product: float(q) for (name, node, product), q in result.trades.items()
+                if name == auction and node == owners[0]}
+            self._commit_quantities(day, auction, cutoff, quantities)
         snapshot = []
         future_snapshot = []
         # Submit one immutable order and scope every change to its delivery book for each `(index, product)` in `enumerate(inputs.grid.interval_ids)`.
@@ -1074,12 +1110,13 @@ class ContinuousReplay:
             self.plan_snapshots[next_day]["previous_day_IDA3"] = future_snapshot
         self._save_attempts()
 
-    def _commit_quantities(self, day, auction, cutoff, quantities):
-        """Charge fees once at guaranteed submission, before price publication."""
+    def _commit_quantities(self, day, auction, cutoff, quantities, *, booking_time=None):
+        """Charge once when the quantity binds, preserving the original submission time."""
         self.submitted[day][auction] = quantities
         state, charged, _ = account_trade_fees(self.fees, self.market.transaction_fee_state,
             [{"auction": auction, "submission_time": cutoff, "interval_id": product,
-              "quantity_mwh": quantity, "trade_id": f"{day}:{auction}:{product}"}
+              "quantity_mwh": quantity, "trade_id": f"{day}:{auction}:{product}",
+              **({"fee_booking_time": booking_time} if booking_time is not None else {})}
              for product, quantity in quantities.items()])
         self.market = replace(self.market, transaction_fee_state=state)
         self.fee_records.update({row["trade_id"]: row for row in charged})
@@ -1087,6 +1124,15 @@ class ContinuousReplay:
     def _publish(self, event):
         """Book each fixed quantity at its actual clearing price exactly once."""
         day, auction = event.payload.delivery_day, event.payload.event.auction
+        if self.step_policy and auction not in self.known[day]:
+            if auction in self.offers.get(day, {}):
+                from .da_contingent_replay import simulated_awards
+                daily = self.daily[day]
+                prices = {daily["grid"].interval_ids[t]: daily["prices"][auction][t]
+                    for t in event.payload.event.eligible_intervals}
+                quantity, _, _ = simulated_awards(self.offers[day][auction], prices,
+                    self.config["auction_steps"]["marginal_fill_fraction"])
+                self._commit_quantities(day, auction, event.payload.event.submission_at, quantity, booking_time=event.at)
         # Enforce the input contract: Invalid publication state for `day`/`auction`.
         if auction not in self.submitted[day] or auction in self.known[day]:
             raise RuntimeError(f"Invalid publication state for {day}/{auction}")
@@ -1104,6 +1150,8 @@ class ContinuousReplay:
         self.publications.append({"delivery_day": day, "auction": auction,
             "published_at": event.at.isoformat(), "booked_cashflow_eur": self.market.cashflow_eur - previous,
             "booked_trades": len(self.submitted[day][auction])})
+        if self.step_policy:
+            self._submit(event, dispatch_after_award=True)
 
     def _update_projection_actuals(self):
         """Resolve predictions only when their physical boundary is reached."""
@@ -1192,11 +1240,11 @@ class ContinuousReplay:
         record.update(net_position_mwh=position, imbalance_mwh=imbalance,
             imbalance_price_eur_mwh=float(curve[index]), imbalance_cashflow_eur=imbalance * float(curve[index]),
             imbalance_penalty_eur=(abs(imbalance) * self.trading["imbalance_penalty_eur_per_mwh"]
-                if self.trading.get("optimize_imbalances", True) and not
-                self.config["continuous_optimization"].get("pv_ensemble", {}).get("enabled", False) else 0.0),
+                if self.trading.get("optimize_imbalances", True) and not (self.curve_benchmark or
+                self.config["continuous_optimization"].get("pv_ensemble", {}).get("enabled", False)) else 0.0),
             illustrative_imbalance_penalty_eur=(abs(imbalance) * self.trading["imbalance_penalty_eur_per_mwh"]
-                if self.trading.get("optimize_imbalances", True) and
-                self.config["continuous_optimization"].get("pv_ensemble", {}).get("enabled", False) else 0.0),
+                if self.trading.get("optimize_imbalances", True) and (self.curve_benchmark or
+                self.config["continuous_optimization"].get("pv_ensemble", {}).get("enabled", False)) else 0.0),
             import_fee_eur=max(0.0, -record["grid_mw"]) * self.grid.delta_hours[index] * self.trading["grid_import_fee_eur_per_mwh"])
         if self.realtime is not None:
             # Planning deterrence and terminal values are never real cash charges.
@@ -1249,7 +1297,9 @@ class ContinuousReplay:
         if len(self.records) != len(self.grid.interval_ids):
             raise RuntimeError("Continuous replay did not execute the complete delivery window")
         checked_state, checked, fee_summary = account_trade_fees(self.fees, self.fees.initial_state,
-            [asdict(trade) for trade in self.market.accepted_trades])
+            [{**asdict(trade), **({"fee_booking_time": trade.publication_time}
+                if trade.auction in self.offers.get(self.day_for_product[trade.interval_id], {}) else {})}
+             for trade in self.market.accepted_trades])
         reference = {row["trade_id"]: row for row in checked}
         # Enforce the input contract: Continuous fees do not reconcile to the immutable executed ledger.
         tolerances = continuous_tolerances(self.config)
@@ -1351,6 +1401,8 @@ class ContinuousReplay:
             pd.DataFrame(context_plans).to_csv(self.destination / "csv/context_dispatch_plans.csv", index=False)
         write_json(self.destination / "json/event_trace.json", self.event_trace)
         write_json(self.destination / "json/price_publications.json", self.publications)
+        if self.step_policy:
+            write_json(self.destination / "json/auction_offers.json", self.offers)
         saved_config = self.destination / "json/study_config.json"
         if not self.resume or not saved_config.exists():
             write_json(saved_config, self.config)
@@ -1425,6 +1477,19 @@ def run_continuous_experiment(config, *, progress=None):
     if progress:
         progress(f"Continuous optimization: {settings['start_date']} through {settings['end_date']} delivery; offline preflight")
     prepared = prepare_continuous_inputs(config, progress=progress)
+    steps = config.get("auction_steps", {})
+    if steps.get("enabled") and steps.get("policy") != "point":
+        from .auction_step_policy import fit_corrections, prepare_curves
+        prepared["provenance"]["auction_price_calibration"] = prepare_curves(config, prepared)
+        if steps.get("continuation"):
+            prepared["correction_profile"] = fit_corrections(config)
+        from .continuous_inputs import _fingerprint
+        prepared["input_fingerprint"] = _fingerprint({
+            "base": prepared["input_fingerprint"], "calibration": prepared["provenance"]["auction_price_calibration"],
+            "corrections": prepared.get("correction_profile", {}),
+            "curves": {str(day): {name: (law.steps_eur_per_mwh, law.probabilities, law.prices_eur_per_mwh)
+                                  for name, law in daily["step_laws"].items()}
+                       for day, daily in prepared["days_data"].items()}})
     # Enforce the input contract: Continuous comparisons require actual settlement; set settlement.enabled: true.
     if prepared["imbalance_prices_eur_per_mwh"] is None:
         raise ValueError("Continuous comparisons require actual settlement; set settlement.enabled: true")

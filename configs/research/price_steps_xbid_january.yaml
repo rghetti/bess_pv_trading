@@ -1,0 +1,108 @@
+include: ../standard.yaml
+farm_id: 1
+forecast:
+  curated_realized:
+    enabled: true
+    dataset_root: data/farms/curated/reviewed_ghi_2025_to_2026_08
+pv:
+  forecast_replacement:
+    enabled: true
+    allow_retrospective_artifacts: true
+    models_by_farm:
+      '1': {name: reviewed_ghi_farm_1, kind: reviewed_hpo, artifact_path: models/pv/reviewed_ghi_2026_selected/farm_1/result.json, available_at_utc: '2026-11-04T03:09:00Z'}
+  direct_exceeds_ghi: clip_and_flag
+continuous_optimization:
+  start_date: '2026-01-01'
+  end_date: '2026-01-14'
+  planning_modes: [integrated]
+  perfect_pv_reference: false
+  pin_tracker_forecast_replacement: true
+  checkpoint_enabled: true
+  validation_diagnostics: failures_only
+  ida3_next_day_horizon: false
+  pv_ensemble: {enabled: false}
+market:
+  decision_buffer_minutes: 15.0
+state:
+  initial_soc_percent: 50.0
+  terminal_soc_percent: 50.0
+  terminal_soc_min_percent: null
+trading:
+  optimize_imbalances: true
+  imbalance_penalty_eur_per_mwh: 500.0
+execution:
+  dispatch_policy: track_committed_grid
+  infeasible_auction_policy: error
+settlement:
+  enabled: true
+  database_path: outputs/chronos_ablation_soh_202604_202608/inputs/market_replay.duckdb
+energy_price_forecast:
+  auction_enabled: true
+  chronos_database: outputs/chronos_throughput_jan_aug2026/inputs/chronos_forecasts.duckdb
+  settlement_enabled: false
+  artifacts: {}
+gme_oracle_experiment:
+  study_id: null
+  delivery_day: null
+  timezone: Europe/Rome
+  price_database: outputs/chronos_ablation_soh_202604_202608/inputs/market_replay.duckdb
+  provider: gme
+  zone: NORD
+  auction_datasets:
+    DA:
+      dataset: day_ahead_prices
+      native_interval_minutes: null
+    IDA1:
+      dataset: ida1_prices
+      native_interval_minutes: 15
+    IDA2:
+      dataset: ida2_prices
+      native_interval_minutes: 15
+    IDA3:
+      dataset: ida3_prices
+      native_interval_minutes: 15
+  missing_auction_policy: skip_if_no_products_fail_if_partial
+  price_information: causal_forecast
+  auction_planning_mode: integrated
+  decision_resolution_minutes: 15
+  price_display_resolution_minutes: 15
+  participating_auctions:
+  - DA
+  - IDA1
+  - IDA2
+  - IDA3
+realtime_mpc:
+  current_pv_information: forecast
+  planning_objective: imbalance_and_costs
+  planning_imbalance_penalty_eur_per_mwh: 500.0
+  first_interval_priority: none
+  first_interval_weight: 1.0
+  terminal_inventory_mode: soft_target
+  terminal_soc_target_percent: 50.0
+  terminal_inventory_penalty_eur_per_mwh: 50.0
+  solver_time_limit_seconds: 10.0
+xbid:
+  enabled: true
+  adviser_policy: tracker_lot_milp
+  database: data/api/market_gate_vwap.duckdb
+  horizon_minutes: 180
+  planning_horizon_policy: legacy_remainder_of_day
+  terminal_soc_policy: legacy_horizon_end
+  seeds: [43, 44, 45]
+auction_steps:
+  enabled: true
+  policy: stepped
+  continuation: false
+  calibration_root: outputs/chronos2_market_covariate_ablation/study
+  calibration_end: '2025-12-30'
+  liquidity_start: '2025-12-01'
+  pairs: 16
+  seed: 17
+  marginal_fill_fraction: 1.0
+  price_bounds: {DA: [-500, 4000], IDA1: [-9999, 9999], IDA2: [-9999, 9999], IDA3: [-9999, 9999]}
+  profit_cvar_weight: 0.2
+  profit_cvar_confidence: 0.9
+solver:
+  threads: 5
+  time_limit_seconds: 60
+  mip_gap: 0.0001

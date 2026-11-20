@@ -1,0 +1,105 @@
+"""Auction offers, delayed awards and a pre-period XBID correction value."""
+from datetime import timedelta
+import gzip
+import pickle
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .da_contingent_inputs import fit_da_price_calibration, build_da_price_paths
+from .da_contingent_replay import da_bid_settings, _auction_price_pv_tree
+from .xbid_market import XbidMarket, market_phase
+
+
+def prepare_curves(config, prepared):
+    """Fit each own-gate temporal kernel on complete, previously published curves."""
+    settings = config["auction_steps"]
+    root = Path(config["_project_root"]) / settings["calibration_root"]
+    provider = prepared["energy_price_provider"]
+    first_day = prepared["days_data"][prepared["days"][0]]
+    fits = {}
+    start = settings.get("calibration_start", "2025-10-01")
+    for gate in first_day["schedule"]:
+        name = gate.auction
+        variants = {r["variant"] for r in provider.provenance["metadata"]["inventories"]
+            if r["gate"] == r["target"] == name}
+        if len(variants) != 1:
+            raise ValueError(f"Ambiguous own-gate calibration for {name}")
+        variant = variants.pop()
+        with gzip.open(root / "prepared" / f"{name}_{name}.pkl.gz", "rb") as stream:
+            archive = pickle.load(stream)
+        frames = []
+        for sample in archive["samples"]:
+            day = sample["day"]
+            if not start <= day <= settings["calibration_end"]:
+                continue
+            path = root / "predictions" / name / name / variant / f"{day}.npz"
+            if not path.exists():
+                continue
+            with np.load(path) as record:
+                prediction = record["quantiles"][:, provider.levels.index(0.5)]
+            frames.append(pd.DataFrame(dict(delivery_day=day, gate=name, auction=name, variant=variant,
+                product_start=pd.to_datetime(sample["request"]["product_starts_utc"], utc=True),
+                prediction=prediction, actual=sample["actual"])))
+        if not frames:
+            raise ValueError(f"No matched pre-cutoff forecasts and outcomes for {name}")
+        fits[name] = fit_da_price_calibration(pd.concat(frames, ignore_index=True), gate.submission_at, auction=name,
+            variant=variant, start=start, end=settings["calibration_end"], result_clock=config["market"]["result_times"][name])
+    for day, daily in prepared["days_data"].items():
+        daily["step_laws"] = {}
+        for gate in daily["schedule"]:
+            starts = pd.DatetimeIndex(daily["grid"].starts)[list(gate.eligible_intervals)]
+            floor, cap = settings["price_bounds"][gate.auction]
+            daily["step_laws"][gate.auction] = build_da_price_paths(provider, gate.submission_at, starts,
+                fits[gate.auction], auction=gate.auction, pairs=settings["pairs"], floor=floor, cap=cap,
+                seed=settings["seed"] + pd.Timestamp(day).toordinal())
+    return {gate: fit.provenance for gate, fit in fits.items()}
+
+
+def fit_corrections(config):
+    """Estimate one future correction 45 minutes before delivery, by local quarter and side."""
+    settings = config["auction_steps"]
+    end = pd.Timestamp(settings["calibration_end"]).date()
+    start = pd.Timestamp(settings["liquidity_start"]).date()
+    if end >= pd.Timestamp(config["continuous_optimization"]["start_date"]).date() - timedelta(days=1):
+        raise ValueError("Liquidity training must precede the first DA cutoff")
+    pool = XbidMarket.from_database(Path(config["_project_root"]) / config["xbid"]["database"], str(start), str(end), 0)
+    observations = {}
+    for product in pd.date_range(pd.Timestamp(start, tz="Europe/Rome"),
+            pd.Timestamp(end + timedelta(days=1), tz="Europe/Rome"), freq="15min", inclusive="left"):
+        cutoff = product - pd.Timedelta(minutes=45)
+        for side in ("sell", "buy"):
+            volume, price = pool.available_depth_and_price(cutoff, product, side)
+            observations.setdefault((product.hour, product.minute, side), []).append((volume, price))
+    profile = {}
+    for key, rows in observations.items():
+        liquid = [(volume, price) for volume, price in rows if volume > 0]
+        profile[key] = (len(liquid)/len(rows), float(np.median([v for v, _ in liquid])),
+            float(np.mean([p for _, p in liquid]))) if liquid else (0., 0., 0.)
+    return profile
+
+
+def auction_inputs(inputs, config, daily, gate, profile):
+    """Branch at publication, keeping all offers common until the market clears."""
+    settings = config["auction_steps"]
+    name = gate.auction
+    law = daily["step_laws"][name]
+    remaining = [event for event in daily["schedule"] if event.submission_at >= gate.submission_at]
+    prices = {key: curve[0] for key, curve in inputs.scenarios.auction_prices_eur_per_mwh.items()}
+    bundle, tree = _auction_price_pv_tree(name, inputs.grid, remaining, gate.submission_at, prices, law,
+        inputs.scenarios.pv_ac_mw[:1], ("deterministic",), (1.0,), 0.0)
+    floor, cap = settings["price_bounds"][name]
+    bids = da_bid_settings(dict(floor=floor, cap=cap, marginal_fill_fraction=settings["marginal_fill_fraction"]), law)
+    correction = []
+    if settings["continuation"]:
+        for product in pd.DatetimeIndex(inputs.grid.starts).tz_convert("Europe/Rome"):
+            opportunity = product - pd.Timedelta(minutes=45)
+            available = opportunity > gate.results_at and market_phase(opportunity, product) is not None
+            correction.append(tuple(profile[product.hour, product.minute, side] if available else (0.,0.,0.)
+                for side in ("sell", "buy")))
+    return replace(inputs, tree=tree, scenarios=bundle, xbid_continuation=tuple(correction),
+        profit_cvar_weight=settings["profit_cvar_weight"] if name == "DA" else 0.,
+        profit_cvar_confidence=settings["profit_cvar_confidence"],
+        **{f"{name.lower()}_bid_settings": bids if settings["policy"] == "stepped" and name in settings.get("stepped_auctions", prices) else None})

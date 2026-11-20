@@ -23,6 +23,8 @@ def build_transaction_fees(model, inputs, variables, gp):
         variables["transaction_fee_formulation"] = diagnostics
         return costs
     state = inputs.market.transaction_fee_state or settings.initial_state
+    stepped = inputs.stepped_auction
+    step_gross = variables.get("step_gross_awards")
     months, representatives = {}, {}
     # Use LP absolute values for flat bands and exact ABS/PWL at breakpoints for each `(auction, mask)` in `inputs.auction_eligibility.items()`.
     for auction, mask in inputs.auction_eligibility.items():
@@ -67,7 +69,11 @@ def build_transaction_fees(model, inputs, variables, gp):
             continue  # A provably free horizon needs no new model variables.
         # Create the gross trade, monthly gross, monthly transaction fee variables for `s` from `range(count)`.
         for s in range(count):
-            signature = (month, tuple((auction, inputs.tree.bid_nodes[auction][s]) for auction in auctions))
+            # The same bid owner can receive different awards at different prices.
+            step_prices = (tuple(inputs.scenarios.auction_prices_eur_per_mwh[stepped][s])
+                           if stepped in auctions else ())
+            signature = (month, tuple((auction, inputs.tree.bid_nodes[auction][s]) for auction in auctions),
+                         step_prices)
             # When `signature in monthly_costs`, set `costs[s]` using `monthly_costs[signature]`.
             if signature in monthly_costs:
                 costs[s] += monthly_costs[signature]
@@ -75,6 +81,9 @@ def build_transaction_fees(model, inputs, variables, gp):
             volume = gp.LinExpr()
             # Create the gross trade variables for `auction` from `auctions`.
             for auction in auctions:
+                if auction == stepped:
+                    volume += gp.quicksum(step_gross[s, t] for t in representatives[auction])
+                    continue
                 owner = inputs.tree.bid_nodes[auction][s]
                 owner_mass = sum(float(inputs.scenarios.probabilities[index])
                     for index, node in enumerate(inputs.tree.bid_nodes[auction]) if node == owner)

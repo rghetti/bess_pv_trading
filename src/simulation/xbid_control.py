@@ -49,6 +49,8 @@ class XbidControl:
     def __init__(self, replay):
         settings = replay.config["xbid"]
         self.adviser_policy = settings.get("adviser_policy", "dispatch_residual")
+        if getattr(replay, "step_policy", False) and self.adviser_policy != "tracker_lot_milp":
+            raise ValueError("Price-contingent auctions require the XBID tracker with pending-offer headroom")
         if self.adviser_policy not in {"dispatch_residual", "tracker_lot_milp"}:
             raise ValueError(f"Unknown XBID adviser policy {self.adviser_policy!r}")
         if replay.dispatch_policy != "track_committed_grid" or replay.perfect:
@@ -210,6 +212,23 @@ class XbidControl:
                 t = delivery_starts.get_loc(start) - first
                 buy_lots[t] = self.pool.available_lots(cutoff, start, "buy")
                 sell_lots[t] = self.pool.available_lots(cutoff, start, "sell")
+            if getattr(replay, "step_policy", False):
+                # Reserve worst-case binding headroom for each submitted, unpublished curve.
+                for start in open_starts:
+                    t = delivery_starts.get_loc(start) - first
+                    product = horizon.interval_ids[t]
+                    day = replay.day_for_product[product]
+                    reserve = {"buy": 0., "sell": 0.}
+                    for auction, steps in replay.offers.get(day, {}).items():
+                        if auction not in replay.known[day]:
+                            for step in steps:
+                                if step["product_id"] == product:
+                                    reserve[step["side"]] += step["quantity_mwh"]
+                    h = horizon.delta_hours[t]
+                    buy_room = commitments[t] + h * replay.plant.poi_import_mw - reserve["buy"]
+                    sell_room = h * replay.plant.poi_export_mw - commitments[t] - reserve["sell"]
+                    buy_lots[t] = min(buy_lots[t], max(0, int(np.floor(buy_room / LOT_MWH + 1e-9))))
+                    sell_lots[t] = min(sell_lots[t], max(0, int(np.floor(sell_room / LOT_MWH + 1e-9))))
             result = solve_xbid_tracker(inputs, buy_lots, sell_lots, solver)
             diagnostic = result.diagnostics
             for key in ("primary_certified", "curtailment_certified", "volume_certified", "selected_stage",

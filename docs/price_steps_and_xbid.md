@@ -43,3 +43,26 @@ The tracker-lot solver currently prioritizes modeled imbalance and wear costs, t
 Start with Farm 1, hard SOC, the Q1 battery and costs, and a common tracker-lot policy and eligibility horizon. Cross fixed versus stepped orders at all four auctions with XBID off versus on. Reuse the same execution seeds across the XBID arms and reoptimize every later auction from that arm's own ledger. Compute the interaction as the stepped-minus-fixed profit difference with XBID enabled less the same difference with XBID disabled. Use the same comparison for absolute imbalance, curtailment, wear and tail-day profit. Include XBID buy/sell cash, fees, requested and filled MWh and ending inventory. Keep forecast variants, tie-fill policy, and terminal treatment matched. Then compare an XBID-aware auction objective against the same stepped policy with execution-only corrections to isolate the value of anticipating liquidity.
 
 The existing Farm 1 K25 study provides historical context. Across 229 days, four-auction operating profit was €83,620.82 without XBID and €83,963.80 at the median execution seed with XBID. Absolute imbalance fell from 42.80 to 20.22 MWh. That study used a different horizon and auction policy from the proposed Q1 comparison. [Farm 1 results](results/xbid_multifarm_k25_2026_jan_aug/summary.md)
+
+## Implemented Farm 1 replay
+
+At each bidding cutoff the optimization branches on that auction's 32 equally weighted Chronos price paths. The three interior price levels for each quarter are its q20, median and q80. The two aggressive price limits also permit unconditional sales or purchases. The solver sizes common order volumes. After publication, it clears the stored offer at the actual price and replans from the booked position. Later auctions enter the current optimization at their available point forecasts and receive their own price paths at their actual cutoffs. Every sampled battery trajectory has hard SOC bounds. Each delivery quarter uses greedy tracking of the resulting auction and XBID position.
+
+The XBID-aware variant values one future correction opportunity 45 minutes before delivery. For each local quarter and trading side, December historical prints give the fraction of days with eligible volume, the median depth on those days and the mean of their lot-weighted prices. With probability \(p\), depth \(D\), residual magnitude \(r\), correction price \(c\), planned side-specific imbalance price \(b\), sign \(s=+1\) for surplus sales or \(-1\) for shortfall purchases, and planning penalty \(K\), the incremental value is
+
+\[
+p\min(D,r)\max(0,K+s(c-b)).
+\]
+
+Only future opportunities in an open phase after award publication receive this credit. The forecast credit can change the bid, but only executed trades and actual settlement enter replay cash. The approximation omits competition across quarters for liquidity and future execution price risk. The live correction adviser sizes lots using its existing imbalance, wear and curtailment priorities. All arms use the same retrospective neural PV artifact on deterministic forecast cycles.
+
+Run the archived January comparison with the BESS interpreter, the common data checkout and an unused output directory. This command includes the original point planner, sampled fixed bids, DA-only and DA+IDA1 stepped policies, four stepped gates, and the XBID-aware policy. The full-grid and original controls use matched XBID seeds 43, 44 and 45. The two partial-curve policies use the first seed and a no-XBID control.
+
+```bash
+/home/rghetti/miniforge3/envs/bess/bin/python -Es scripts/run_price_steps_xbid.py \
+  --data-root /home/rghetti/bess_pv_trading --output outputs/price_steps_xbid_jan01_14 --workers 3
+/home/rghetti/miniforge3/envs/bess/bin/python -Es scripts/report_price_steps_xbid.py \
+  outputs/price_steps_xbid_jan01_14 docs/results/price_steps_xbid_farm1_jan01_14_2026
+```
+
+Use `--run-prepared` to reuse the saved inputs and verified checkpoints. Each worker uses five solver threads and processes delivery days sequentially. The comparison includes realized earnings, curtailment, absolute and directional imbalance, settlement cash and their paired changes for identical dates and execution seeds.

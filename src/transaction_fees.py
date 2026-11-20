@@ -237,8 +237,8 @@ def account_trade_fees(settings: TransactionFeeSettings, initial_state: Transact
     """
     state, records, seen = initial_state, [], set()
     # Process each `row` in this collection.
-    for row in sorted(trades, key=lambda item: (_clock(item["submission_time"]), item["trade_id"])):
-        at = _clock(row["submission_time"])
+    for row in sorted(trades, key=lambda item: (_clock(item.get("fee_booking_time", item["submission_time"])), item["trade_id"])):
+        at = _clock(row.get("fee_booking_time", row["submission_time"]))
         # Enforce the input contract: Cannot charge transactions before the known fee-state cutoff.
         if state.as_of is not None and at < state.as_of:
             raise ValueError("Cannot charge transactions before the known fee-state cutoff")
@@ -250,7 +250,7 @@ def account_trade_fees(settings: TransactionFeeSettings, initial_state: Transact
         # Enforce the input contract: Executed transaction quantities must be finite.
         if not isfinite(quantity):
             raise ValueError("Executed transaction quantities must be finite")
-        month, volume = settings.month(at), abs(quantity)
+        month, volume = settings.month(row["submission_time"]), abs(quantity)
         before = settings.starting_volume(state, month)
         fee = settings.increment(month, before, volume)
         state = TransactionFeeState(at, {**state.monthly_volume_mwh, month: before + volume},
@@ -285,10 +285,12 @@ def account_trade_fees(settings: TransactionFeeSettings, initial_state: Transact
     return state, records, summary
 
 
-def scenario_fee_details(inputs, trades) -> list[dict]:
+def scenario_fee_details(inputs, trades, *, da_awarded_mwh=None, ida1_awarded_mwh=None,
+                         ida2_awarded_mwh=None, ida3_awarded_mwh=None) -> list[dict]:
     """Reconstruct each leaf's fees from actual signed decisions, without Gurobi."""
     settings = inputs.transaction_fees
     initial = inputs.market.transaction_fee_state or settings.initial_state
+    awards = {"DA": da_awarded_mwh, "IDA1": ida1_awarded_mwh, "IDA2": ida2_awarded_mwh, "IDA3": ida3_awarded_mwh}
     details = []
     # Reconstruct each leaf's fees from actual signed decisions, without Gurobi for each `scenario` in `range(len(inputs.scenarios.scenario_ids))`.
     for scenario in range(len(inputs.scenarios.scenario_ids)):
@@ -300,9 +302,11 @@ def scenario_fee_details(inputs, trades) -> list[dict]:
             if at is None:  # Fee-free legacy hand-built models have no calendar.
                 at = inputs.grid.starts[0]
             owner = inputs.tree.bid_nodes[auction][scenario]
+            awarded = awards.get(auction)
             rows.extend({"auction": auction, "submission_time": at, "interval_id": product,
-                "quantity_mwh": trades[auction, owner, product], "trade_id": f"{auction}:{product}"}
-                for product, eligible in zip(inputs.grid.interval_ids, mask) if eligible)
+                "quantity_mwh": awarded[scenario, t] if awarded is not None else trades[auction, owner, product],
+                "trade_id": f"{auction}:{product}"}
+                for t, (product, eligible) in enumerate(zip(inputs.grid.interval_ids, mask)) if eligible)
         _, _, summary = account_trade_fees(settings, initial, rows)
         details.append(summary)
     return details
