@@ -213,6 +213,7 @@ class XbidControl:
             result = solve_xbid_tracker(inputs, buy_lots, sell_lots, solver)
             diagnostic = result.diagnostics
             for key in ("primary_certified", "curtailment_certified", "volume_certified", "selected_stage",
+                        "mip_gap", "primary_cap_tolerance_eur", "curtailment_cap_tolerance_mwh",
                         "zero_trade_primary_cost_eur", "runtime_seconds"):
                 decision["tracker_" + key] = diagnostic.get(key)
             decision["tracker_stages_json"] = json.dumps(diagnostic.get("stages", []))

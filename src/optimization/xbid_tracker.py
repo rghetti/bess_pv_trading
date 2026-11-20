@@ -238,10 +238,12 @@ def solve_xbid_tracker(inputs: MpcInput, buy_lots, sell_lots, solver: SolverSett
     settings, plant = inputs.settings, inputs.plant
     if (inputs.policy != "deterministic_mpc" or inputs.degradation.mode != "constant_throughput"
             or settings.terminal_inventory_mode not in {"none", "soft_target"}
+            or settings.planning_objective != "imbalance_and_costs" or settings.first_interval_weight != 1
+            or settings.first_interval_priority == "lexicographic" or settings.current_pv_information != "forecast"
             or inputs.import_fee_eur_per_mwh != 0 or any(x is not None for x in (
-                inputs.hard_terminal_target_mwh, inputs.hard_terminal_minimum_mwh,
+                inputs.oracle, inputs.price_forecast, inputs.hard_terminal_target_mwh, inputs.hard_terminal_minimum_mwh,
                 inputs.hard_terminal_target_soc_percent, inputs.hard_terminal_minimum_soc_percent))):
-        raise ValueError("XBID trade optimization requires deterministic tracker physics and fixed AC throughput wear")
+        raise ValueError("XBID trade optimization requires price-blind equal-weight tracking and fixed AC throughput wear")
     counts = [np.asarray(lots) for lots in (buy_lots, sell_lots)]
     if any(lots.shape != (n,) or lots.dtype.kind not in "iu" or np.any(lots < 0) for lots in counts):
         raise ValueError("Directional lot capacities must be nonnegative integer vectors covering the physical horizon")

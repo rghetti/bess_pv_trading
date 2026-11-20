@@ -129,6 +129,7 @@ def test_midnight_future_correction_keeps_current_state_and_projects_causally(mo
 def test_tracker_matches_optimized_lots_and_books_only_the_fill(monkeypatch, tmp_path, lots):
     replay = make_replay()
     replay.config["xbid"]["adviser_policy"] = "tracker_lot_milp"
+    replay.config["realtime_mpc"].update(first_interval_priority="none", first_interval_weight=1)
     replay.xbid = XbidControl(replay)
     cutoff = replay.starts[0]
     product_start = cutoff + timedelta(hours=2)
