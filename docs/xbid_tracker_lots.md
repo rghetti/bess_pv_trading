@@ -38,7 +38,7 @@ These are recorded cutoffs from the July 2 DA + XBID trajectory, seed 45. All ti
 | 21:45 | 6 | 22:00 to 00:00 next day | 8 |
 | 22:30 | 10 | 22:45 to 01:45 next day | 12 |
 
-At noon the farm could change positions only for starts from 12:45 through 15:00. The effect of those orders on battery inventory could still improve or worsen its ability to deliver an evening commitment. At 21:30, tomorrow’s 00:30 product was still open and extends this solve through 00:45. At 21:45 the evening auction suspension excludes tomorrow’s products, leaving midnight as the endpoint. At 22:30 tomorrow’s products reopen. On the last day of the July study, August products are outside the replay and the latest possible endpoint is August 1 at 00:00.
+At noon the farm could change positions only for starts from 12:45 through 15:00. The effect of those orders on battery inventory could still improve or worsen its ability to deliver an evening commitment. At 21:30, tomorrow’s 00:30 product was still open and extends this solve through 00:45. At 21:45 the evening auction suspension excludes tomorrow’s products, leaving midnight as the endpoint. At 22:30 tomorrow’s products reopen. The shortened July 1–15 replay includes delivery through July 15 at 23:45 and ends at midnight entering July 16. Its July 15 evening adviser can only trade the remaining July 15 products.
 
 For example, at **09:30** in July a 12:00 product is 2½ hours ahead and can still trade in phase II. At **10:00** that product is suspended for IDA3, so even a 09:35 trade cannot supply a new simulated fill. At **10:30** phase III opens and only prints from the new phase can be matched. With the strict historical cutoff, a print at 10:30 first becomes usable at a later decision. [Product calendar and matching](../src/simulation/xbid_market.py) · [Adviser entry point](../src/simulation/xbid_control.py)
 
@@ -160,7 +160,19 @@ At delivery, the binding position consists of submitted auction quantities and a
 
 ## Replay and benchmark
 
-From this checkout, using the bess environment:
+The active benchmark covers **July 1–15, 2026 inclusive**, farm 910. It continues all six trajectories from their saved daily checkpoints. A fresh reproduction of that same study uses the following command from this checkout in the bess environment.
+
+```bash
+PYTHONPATH=src python scripts/run_xbid_tracker_benchmark.py \
+  --config configs/research/xbid_farm910_july01_15_tracker_lots_3h.yaml \
+  --data-root /home/rghetti/bess_pv_trading --workers 6 --run
+```
+
+The output directory is `outputs/xbid_participation/farm_910/july01_15_2026_tracker_lots_3h/`. Add `--resume` to continue an existing short run. The benchmark scores historical controls on those same fifteen delivery dates. The archived XBID adviser originally retained access to July 16 products on the evening of July 15, which matters when interpreting the last day.
+
+### Original full-month specification
+
+The original July 1–31 configuration remains reproducible with the following command.
 
 ```bash
 PYTHONPATH=src python scripts/run_xbid_tracker_benchmark.py \
