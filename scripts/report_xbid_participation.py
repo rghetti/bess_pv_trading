@@ -638,7 +638,7 @@ def audit_arm(root, label, *, forecast_provider=None):
         requests = pd.read_csv(csv / "xbid_requests.csv")
         fills = pd.read_csv(csv / "xbid_fills.csv", dtype={"offer_id":str, "source_id":str, "trade_id":str},
                             float_precision="round_trip")
-        decisions = pd.read_csv(csv / "xbid_decisions.csv")
+        decisions = pd.read_csv(csv / "xbid_decisions.csv", dtype={"failure_reason": "string"})
         inventory = check_advisory_inventory(decisions, d, config)
         if inventory is not None:
             extra["advisory_inventory"] = inventory
