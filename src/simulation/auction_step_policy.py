@@ -58,8 +58,17 @@ def prepare_curves(config, prepared):
     return {gate: fit.provenance for gate, fit in fits.items()}
 
 
+def correction_opportunity(product, horizon_minutes):
+    """Last open quarter-hour decision in the configured forward trading window."""
+    for lead in range(15, horizon_minutes + 1, 15):
+        cutoff = product - pd.Timedelta(minutes=lead)
+        if market_phase(cutoff, product) is not None:
+            return cutoff
+    return None
+
+
 def fit_corrections(config):
-    """Estimate one future correction 45 minutes before delivery, by local quarter and side."""
+    """Fit one opportunity before the applicable gate closure by local quarter and side."""
     settings = config["auction_steps"]
     end = pd.Timestamp(settings["calibration_end"]).date()
     start = pd.Timestamp(settings["liquidity_start"]).date()
@@ -69,15 +78,17 @@ def fit_corrections(config):
     observations = {}
     for product in pd.date_range(pd.Timestamp(start, tz="Europe/Rome"),
             pd.Timestamp(end + timedelta(days=1), tz="Europe/Rome"), freq="15min", inclusive="left"):
-        cutoff = product - pd.Timedelta(minutes=45)
+        cutoff = correction_opportunity(product, config["xbid"]["horizon_minutes"])
         for side in ("sell", "buy"):
-            volume, price = pool.available_depth_and_price(cutoff, product, side)
+            volume, price = pool.available_depth_and_price(cutoff, product, side) if cutoff is not None else (0., 0.)
             observations.setdefault((product.hour, product.minute, side), []).append((volume, price))
     profile = {}
     for key, rows in observations.items():
         liquid = [(volume, price) for volume, price in rows if volume > 0]
         profile[key] = (len(liquid)/len(rows), float(np.median([v for v, _ in liquid])),
             float(np.mean([p for _, p in liquid]))) if liquid else (0., 0., 0.)
+    if not any(prob > 0 and cap > 0 for prob, cap, _ in profile.values()):
+        raise ValueError("XBID continuation calibration found no eligible historical depth")
     return profile
 
 
@@ -101,8 +112,8 @@ def auction_inputs(inputs, config, daily, gate, profile):
     correction = []
     if settings["continuation"]:
         for product in pd.DatetimeIndex(inputs.grid.starts).tz_convert("Europe/Rome"):
-            opportunity = product - pd.Timedelta(minutes=45)
-            available = opportunity > gate.results_at and market_phase(opportunity, product) is not None
+            opportunity = correction_opportunity(product, config["xbid"]["horizon_minutes"])
+            available = opportunity is not None and opportunity > gate.results_at
             correction.append(tuple(profile[product.hour, product.minute, side] if available else (0.,0.,0.)
                 for side in ("sell", "buy")))
     return replace(inputs, tree=tree, scenarios=bundle, xbid_continuation=tuple(correction),

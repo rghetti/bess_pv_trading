@@ -97,3 +97,16 @@ def test_intervening_xbid_fill_can_precede_booking_a_submitted_offer():
     assert [row["trade_id"] for row in ledger] == ["fill", "offer"]
     assert ledger[-1]["submission_time"] == submit
     assert final.cumulative_fees_eur == pytest.approx(.25)
+
+
+def test_planned_correction_uses_open_phase_on_both_sides_of_gate_change():
+    import pandas as pd
+    from bess_pv_trading.simulation.auction_step_policy import correction_opportunity
+    from bess_pv_trading.simulation.xbid_market import market_phase
+
+    for day, lead in [("2025-12-18", 75), ("2026-01-15", 45)]:
+        product = pd.Timestamp(day + " 15:00", tz="Europe/Rome")
+        cutoff = correction_opportunity(product, 180)
+        assert cutoff == product - pd.Timedelta(minutes=lead)
+        assert market_phase(cutoff, product)
+        assert market_phase(cutoff + pd.Timedelta(minutes=15), product) is None

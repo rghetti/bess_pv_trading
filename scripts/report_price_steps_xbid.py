@@ -115,6 +115,7 @@ def main():
         if suffix != "off":
             pairs.extend([(f"stepped_{suffix}_aware", f"stepped_{suffix}"),
                           (f"stepped_{suffix}_aware", f"point_{suffix}"),
+                          (f"stepped_{suffix}_aware", f"fixed_{suffix}"),
                           (f"stepped_{suffix}", "stepped_off"), (f"fixed_{suffix}", "fixed_off")])
     contrasts = []
     for tested, baseline in pairs:

@@ -38,6 +38,8 @@ def run_arm(task):
             prepared["days"][0], prepared["days"][-1], seed)
     with (output / "curves.pkl").open("rb") as stream:
         laws, profile = pickle.load(stream)
+    if aware and not any(prob > 0 and cap > 0 for prob, cap, _ in profile.values()):
+        raise ValueError("Prepared XBID continuation profile has no eligible depth")
     for day, law in laws.items():
         prepared["days_data"][day]["step_laws"] = law
     prepared["correction_profile"] = profile
