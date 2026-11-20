@@ -42,3 +42,11 @@ Installed PV 6.638 MW AC  ·  Battery 5 MWh  ·  Maximum battery discharge 2.5 M
 Total PV production before curtailment 7,815.55 MWh  ·  Modeled POI limits 6.638 MW import / 6.638 MW export
 
 ![Farm 910 results](farm_910_period_comparison.png)
+
+## Battery wear assumptions
+
+All four farms use **6,000 equivalent full cycles** as the reference life. Anhui Lvwo Energy’s product brochure specifies at least 6,000 cycles at 100% depth of discharge to 80% retained capacity for its 280 Ah lithium iron phosphate (LFP) cell. The study adopts that cell specification as a proxy for the modeled batteries. [Lvwo product brochure, 280 Ah cell table, p. 12](https://www.lvwo-energy.com/Content/upload/PDF/2020543126/Container-energy-storage-system.pdf#page=12)
+
+The replacement value is **€60.15 per kWh of nominal battery capacity**. BloombergNEF’s 2025 Battery Price Survey reports a global average of **US$70/kWh for stationary-storage packs**. The study converts this at the ECB reference rate on 9 December 2025 (€1 = US$1.1637) and assumes zero salvage value and zero additional replacement costs. [BloombergNEF 2025 survey](https://about.bnef.com/insights/clean-transport/lithium-ion-battery-pack-prices-fall-to-108-per-kilowatt-hour-despite-rising-metal-prices-bloombergnef/) · [ECB exchange rate, 9 December 2025](https://eur-lex.europa.eu/eli/C/2025/6387/oj/eng)
+
+Spreading that pack value over 6,000 cycles, with 94.87% efficiency in each direction, gives **€5.006 per MWh of AC throughput** (€0.005006/kWh). Each MWh charged and each MWh discharged incurs this rate. Huawei’s separate LUNA2000 warranty provides context for daily cycling duty in the auction model. [Huawei 2 MWh warranty, regional operating conditions, p. 6](https://www.sig.energy/wp-content/uploads/2024/12/luna2000-2.0mwh-warranty.pdf#page=6) · [Study’s daily cycling assumption](../../daily_cycle_limit.md)

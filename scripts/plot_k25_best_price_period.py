@@ -13,6 +13,15 @@ import pandas as pd
 from plot_xbid_multifarm import STRATEGIES
 
 
+WEAR_ASSUMPTIONS = """## Battery wear assumptions
+
+All four farms use **6,000 equivalent full cycles** as the reference life. Anhui Lvwo Energy’s product brochure specifies at least 6,000 cycles at 100% depth of discharge to 80% retained capacity for its 280 Ah lithium iron phosphate (LFP) cell. The study adopts that cell specification as a proxy for the modeled batteries. [Lvwo product brochure, 280 Ah cell table, p. 12](https://www.lvwo-energy.com/Content/upload/PDF/2020543126/Container-energy-storage-system.pdf#page=12)
+
+The replacement value is **€60.15 per kWh of nominal battery capacity**. BloombergNEF’s 2025 Battery Price Survey reports a global average of **US$70/kWh for stationary-storage packs**. The study converts this at the ECB reference rate on 9 December 2025 (€1 = US$1.1637) and assumes zero salvage value and zero additional replacement costs. [BloombergNEF 2025 survey](https://about.bnef.com/insights/clean-transport/lithium-ion-battery-pack-prices-fall-to-108-per-kilowatt-hour-despite-rising-metal-prices-bloombergnef/) · [ECB exchange rate, 9 December 2025](https://eur-lex.europa.eu/eli/C/2025/6387/oj/eng)
+
+Spreading that pack value over 6,000 cycles, with 94.87% efficiency in each direction, gives **€5.006 per MWh of AC throughput** (€0.005006/kWh). Each MWh charged and each MWh discharged incurs this rate. Huawei’s separate LUNA2000 warranty provides context for daily cycling duty in the auction model. [Huawei 2 MWh warranty, regional operating conditions, p. 6](https://www.sig.energy/wp-content/uploads/2024/12/luna2000-2.0mwh-warranty.pdf#page=6) · [Study’s daily cycling assumption](../../daily_cycle_limit.md)"""
+
+
 def load_periods(report, repricing):
     """Join the counterfactual to its exact farm and seed before calculating medians."""
     audit = json.loads((report / "audit.json").read_text())
@@ -99,7 +108,7 @@ def publish(report, repricing, dest):
         best = totals.loc["all_auctions_xbid"]
         lines.append(f"| {farm} | {pv:g} | {capacity:g} | {output:g} | {da.net_profit_eur:,.2f} | {da.abs_imbalance_pct_pv:.2f} | {best.net_profit_eur:,.2f} | {best.abs_imbalance_pct_pv:.2f} |")
         descriptions.extend(["", f"## Farm {farm}", "", caption, "", production, "", f"![Farm {farm} results]({image})"])
-    (dest / "summary.md").write_text("\n".join(lines + descriptions) + "\n")
+    (dest / "summary.md").write_text("\n".join(lines + descriptions + ["", WEAR_ASSUMPTIONS]) + "\n")
     pd.DataFrame(data).to_csv(dest / "plotted_values.csv", index=False)
 
 
