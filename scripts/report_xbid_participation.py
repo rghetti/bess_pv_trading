@@ -200,9 +200,25 @@ def check_requests(requests, fills, decisions, dispatch, auctions, config, overl
         raise ValueError("All-auction XBID requests lack provisional planning evidence")
     headroom = np.maximum(0., 0.25 * config["plant"]["poi_export_mw"] - requests.planned_grid_mwh)
     close(requests.poi_headroom_mwh, headroom, "Incorrect planned export headroom")
+    close(requests.residual_mwh, requests.planned_grid_mwh - planning, "Incorrect forecast residual")
+    if config["xbid"].get("adviser_policy") == "tracker_lot_milp":
+        check(requests.adviser_policy.eq("tracker_lot_milp"), "Mismatched tracker request policy")
+        lots = requests.optimized_signed_lots
+        for field in ("available_buy_lots", "available_sell_lots", "optimized_signed_lots"):
+            close(requests[field], np.rint(requests[field]), "Noninteger tracker lots")
+        check(requests.available_buy_lots.ge(0) & requests.available_sell_lots.ge(0)
+              & lots.between(-requests.available_buy_lots, requests.available_sell_lots),
+              "Optimized order exceeds historical directional capacity")
+        close(requests.requested_mwh, LOT_MWH * lots, "Booked request differs from optimized lot quantity")
+        close(requests.planned_imbalance_after_trade_mwh, requests.residual_mwh - requests.requested_mwh,
+              "Forecast imbalance differs from post-trade position")
+        check((binding + requests.requested_mwh).between(-0.25*config["plant"]["poi_import_mw"]-1e-8,
+                                                         0.25*config["plant"]["poi_export_mw"]+1e-8),
+              "Tracker lots would breach the binding POI limit")
+        close(requests.requested_mwh, matched, "Tracker orders against available historical lots must fill")
+        return
     recoverable = np.minimum(headroom, requests.planned_curtailment_mwh)
     close(requests.recoverable_curtailment_mwh, recoverable, "Wrong recoverable curtailment")
-    close(requests.residual_mwh, requests.planned_grid_mwh - planning, "Incorrect forecast residual")
     desired = requests.residual_mwh + recoverable
     close(requests.desired_mwh, desired, "Desired correction differs from residual and recoverable curtailment")
     if "binding_limited_desired_mwh" in requests:
