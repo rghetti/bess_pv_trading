@@ -56,6 +56,73 @@ def load_periods(report, repricing):
     return period.groupby(["farm", "strategy"])[columns].median(), audit
 
 
+def daily_profit_winners(report, repricing, audit):
+    """Rank the four policies within each local delivery day, pooling execution seeds first."""
+    daily = pd.read_csv(report / "daily_metrics.csv", usecols=["farm", "delivery_day", "arm", "net_profit_eur"])
+    best = pd.read_csv(repricing.with_name("fixed_request_daily.csv"))
+    best["farm"] = best.farm.str.removeprefix("farm_").astype(int)
+    keys = ["farm", "delivery_day", "arm"]
+    best = best.set_index(keys).sort_index()
+    daily = daily.set_index(keys).sort_index()
+    is_xbid = daily.index.get_level_values("arm").str.contains("_xbid_", regex=False)
+    pd.testing.assert_index_equal(best.index, daily.index[is_xbid])
+    np.testing.assert_allclose(daily.loc[is_xbid, "net_profit_eur"], best.profit_random, rtol=0, atol=1e-5)
+    archived = pd.read_csv(repricing)
+    archived["farm"] = archived.farm.str.removeprefix("farm_").astype(int)
+    totals = archived.set_index(["farm", "arm"]).profit_best.sort_index()
+    reconstructed = best.profit_best.groupby(["farm", "arm"]).sum().sort_index()
+    pd.testing.assert_index_equal(totals.index, reconstructed.index)
+    np.testing.assert_allclose(totals, reconstructed, rtol=0, atol=1e-5)
+    daily.loc[is_xbid, "net_profit_eur"] = best.profit_best
+
+    days = pd.date_range(audit["start_date"], audit["end_date"]).strftime("%Y-%m-%d")
+    arms = pd.read_csv(report / "study_period_metrics.csv", usecols=["farm", "arm"])
+    if arms.duplicated().any() or not daily.index.is_unique:
+        raise ValueError("Duplicate daily or period profit records")
+    expected = arms.merge(pd.DataFrame({"delivery_day": days}), how="cross").set_index(keys).sort_index()
+    pd.testing.assert_index_equal(daily.index, expected.index)
+    if not np.isfinite(daily.net_profit_eur).all():
+        raise ValueError("Each strategy requires a finite daily profit")
+
+    daily = daily.reset_index()
+    daily["strategy"] = daily.arm.str.replace(r"_xbid_\d+$", "_xbid", regex=True)
+    profits = daily.groupby(["farm", "delivery_day", "strategy"]).net_profit_eur.median().unstack()
+    profits = profits.loc[:, list(STRATEGIES)].round(2)
+    first = profits.eq(profits.max(axis=1), axis=0)
+    winners = profits.copy()
+    winners["first_place"] = [" / ".join(STRATEGIES[key][0] for key in row.index[row])
+                              for _, row in first.iterrows()]
+    return winners, first
+
+
+def add_win_rates(summary, first):
+    """Extend the opening table in place so editorial changes elsewhere are preserved."""
+    lines = summary.splitlines(keepends=True)
+    header = next(i for i, line in enumerate(lines) if line.startswith("| Farm |"))
+    extra = [f"{label} days first (%)" for label, _, _ in STRATEGIES.values()]
+
+    def extend(line, cells):
+        return line.rstrip().rstrip("|") + "| " + " | ".join(cells) + " |\n"
+
+    lines[header] = extend(lines[header], extra)
+    lines[header + 1] = extend(lines[header + 1], ["---:"] * len(extra))
+    end = header + 2
+    while end < len(lines) and lines[end].startswith("|"):
+        farm = int(lines[end].split("|")[1])
+        sample = first.loc[farm]
+        cells = [f"{int(wins)} ({100*wins/len(sample):.1f}%)" for wins in sample.sum()]
+        lines[end] = extend(lines[end], cells)
+        end += 1
+    day_count = first.index.get_level_values("delivery_day").nunique()
+    lines.insert(end, f"\nDaily wins count how often a strategy ranks first over the {day_count} Italian delivery days "
+                 "for each farm. Strategies are ranked by daily "
+                 "profit after wear among all four. For each XBID strategy we take the median daily "
+                 "profit across the three archived execution seeds after best-price repricing. Profits tied to the cent "
+                 "share first place, so percentages can sum above 100%. "
+                 "[Daily profits and winners](daily_profit_winners.csv)\n")
+    return "".join(lines)
+
+
 def publish(report, repricing, dest):
     period, audit = load_periods(report, repricing)
     dest.mkdir(parents=True, exist_ok=True)
@@ -108,7 +175,10 @@ def publish(report, repricing, dest):
         best = totals.loc["all_auctions_xbid"]
         lines.append(f"| {farm} | {pv:g} | {capacity:g} | {output:g} | {da.net_profit_eur:,.2f} | {da.abs_imbalance_pct_pv:.2f} | {best.net_profit_eur:,.2f} | {best.abs_imbalance_pct_pv:.2f} |")
         descriptions.extend(["", f"## Farm {farm}", "", caption, "", production, "", f"![Farm {farm} results]({image})"])
-    (dest / "summary.md").write_text("\n".join(lines + descriptions + ["", WEAR_ASSUMPTIONS]) + "\n")
+    winners, first = daily_profit_winners(report, repricing, audit)
+    winners.to_csv(dest / "daily_profit_winners.csv")
+    summary = "\n".join(lines + descriptions + ["", WEAR_ASSUMPTIONS]) + "\n"
+    (dest / "summary.md").write_text(add_win_rates(summary, first))
     pd.DataFrame(data).to_csv(dest / "plotted_values.csv", index=False)
 
 

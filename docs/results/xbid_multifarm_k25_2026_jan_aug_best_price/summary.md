@@ -4,12 +4,14 @@
 
 The second and fourth columns reprice the recorded DA + XBID and four-auction + XBID requests using the highest eligible bids for sales and the lowest eligible asks for purchases. Both use full eligible depth for up to one hour. Profit and absolute imbalance use the resulting fills and settlement. Curtailment and wear come from the original fixed dispatch. XBID values are medians across seeds 43, 44 and 45, calculated after summing over the full period. Percentages use total realized PV energy before curtailment.
 
-| Farm | PV AC (MW) | Battery (MWh) | Max discharge (MW) | DA + XBID profit after wear (€) | DA + XBID absolute imbalance (% of PV) | Four auctions + XBID profit after wear (€) | Four auctions + XBID absolute imbalance (% of PV) |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 0.95328 | 0.75 | 0.5 | 76,727.43 | 3.56 | 84,312.56 | 3.16 |
-| 345 | 1.5246 | 1 | 0.5 | 128,466.15 | 3.90 | 140,524.09 | 3.76 |
-| 901 | 4.16 | 2 | 1 | 574,071.00 | 5.16 | 602,155.90 | 4.92 |
-| 910 | 6.638 | 5 | 2.5 | 920,847.85 | 4.84 | 967,921.95 | 4.76 |
+| Farm | PV AC (MW) | Battery (MWh) | Max discharge (MW) | DA + XBID profit after wear (€) | DA + XBID absolute imbalance (% of PV) | Four auctions + XBID profit after wear (€) | Four auctions + XBID absolute imbalance (% of PV) | DA days first (%) | DA + XBID days first (%) | Four auctions days first (%) | Four auctions + XBID days first (%) |
+|---|---:|---:|---:|---:|---:|---:|---:| ---: | ---: | ---: | ---: |
+| 1 | 0.95328 | 0.75 | 0.5 | 76,727.43 | 3.56 | 84,312.56 | 3.16 | 26 (11.4%) | 61 (26.6%) | 72 (31.4%) | 104 (45.4%) |
+| 345 | 1.5246 | 1 | 0.5 | 128,466.15 | 3.90 | 140,524.09 | 3.76 | 20 (8.7%) | 70 (30.6%) | 20 (8.7%) | 127 (55.5%) |
+| 901 | 4.16 | 2 | 1 | 574,071.00 | 5.16 | 602,155.90 | 4.92 | 32 (14.0%) | 60 (26.2%) | 37 (16.2%) | 101 (44.1%) |
+| 910 | 6.638 | 5 | 2.5 | 920,847.85 | 4.84 | 967,921.95 | 4.76 | 42 (18.3%) | 50 (21.8%) | 57 (24.9%) | 85 (37.1%) |
+
+Daily wins count how often a strategy ranks first over the 229 Italian delivery days for each farm. Strategies are ranked by daily profit after wear among all four. For each XBID strategy we take the median daily profit across the three archived execution seeds after best-price repricing. Profits tied to the cent share first place, so percentages can sum above 100%. [Daily profits and winners](daily_profit_winners.csv)
 
 ## Farm 1
 
