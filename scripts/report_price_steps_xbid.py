@@ -83,6 +83,77 @@ def audit_arm(folder):
     return summary, daily.set_index("delivery_day")
 
 
+def write_summary(destination, results, pairs, seeds):
+    """Summarize the archived Farm 1 experiment with matched comparisons."""
+    groups = [
+        ("Original point forecast", "point"), ("Sampled, fixed bids", "fixed"),
+        ("DA stepped", "da_only"), ("DA + IDA1 stepped", "da_ida1"),
+        ("All four stepped", "stepped"), ("All four stepped, XBID-aware", "aware")]
+    text = ["# Farm 1 auction curves and XBID corrections", "",
+        "January 1–14, 2026 comprised 1,344 delivery quarters per arm. "
+        f"All arms used {results.pv_mwh.iloc[0]:.3f} MWh of realized PV. "
+        "The tables give fortnight totals. Percentages divide by total realized PV. "
+        "Surplus and shortfall are positive magnitudes. Absolute imbalance adds them quarter by quarter.", "",
+        "| Auction policy | XBID | Net € | Curtailed MWh | % PV | Absolute imbalance MWh | % PV | "
+        "Surplus MWh | Shortfall MWh | Imbalance cash € |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for title, policy in groups:
+        pool = seeds[:1] if policy in {"da_only", "da_ida1"} else seeds
+        enabled = [f"stepped_xbid{seed}_aware" if policy == "aware" else f"{policy}_xbid{seed}" for seed in pool]
+        cases = [("on, median of 3" if len(pool) == 3 else f"on, seed {pool[0]}", enabled)]
+        if policy != "aware":
+            cases.insert(0, ("off", [f"{policy}_off"]))
+        for xbid, labels in cases:
+            r = results.loc[labels].median(numeric_only=True)
+            text.append(f"| {title} | {xbid} | {r.net_eur:,.2f} | {r.curtailed_mwh:.3f} | "
+                        f"{r.curtailment_pct_pv:.2f} | {r.imbalance_mwh:.3f} | {r.imbalance_pct_pv:.2f} | "
+                        f"{r.surplus_mwh:.3f} | {r.shortfall_mwh:.3f} | {r.imbalance_eur:,.2f} |")
+    text += ["", "Each median is taken separately over execution seeds. The differences below first pair "
+        "policies within each seed and then summarize those differences.", "",
+        "| XBID-enabled policy change | Net gain € by seed | Median gain € | Median change in curtailment MWh | "
+        "Median change in absolute imbalance MWh | Median change in imbalance cash € |",
+        "|---|---|---:|---:|---:|---:|"]
+    for title, a, b in [
+            ("Sampled fixed to all four stepped", "stepped_xbid{}", "fixed_xbid{}"),
+            ("Execution-only to XBID-aware steps", "stepped_xbid{}_aware", "stepped_xbid{}"),
+            ("Original point to XBID-aware steps", "stepped_xbid{}_aware", "point_xbid{}")]:
+        rows = pd.DataFrame([pairs.loc[(a.format(seed), b.format(seed))] for seed in seeds])
+        median = rows.median(numeric_only=True)
+        gains = ", ".join(f"{value:+,.2f}" for value in rows.gain_eur)
+        text.append(f"| {title} | {gains} | {median.gain_eur:+,.2f} | {median.delta_curtailed_mwh:+.3f} | "
+                    f"{median.delta_imbalance_mwh:+.3f} | {median.delta_imbalance_eur:+,.2f} |")
+    text += ["", "![Curtailment and absolute imbalance as shares of realized PV](physical_comparison.png)", "",
+        "## Method and interpretation", "",
+        "The battery has 0.75 MWh of nominal energy and 0.5 MW of power. It starts at 50% SOC. "
+        "Quarter-hour delivery uses greedy tracking, updating deterministic neural PV forecasts, and the live "
+        "battery state carried across days. Hard SOC bounds apply to every sampled battery path. "
+        "The actual end SOC for every arm is recorded in arm_totals.csv. Net profit excludes a terminal "
+        "inventory revaluation and includes signed auction and XBID cash, actual imbalance settlement, "
+        "fees and battery wear. The €500/MWh planning penalty is excluded from realized earnings.", "",
+        "Three Chronos interior price ticks and aggressive limit prices determine the available steps. "
+        "Each active gate uses 32 temporally correlated price paths. At DA the objective gives 20% weight "
+        "to the lower 10% tail of scenario profit. Later auctions enter as point forecasts at a prior gate "
+        "and acquire their own scenario paths at submission. Only the published award changes the binding "
+        "position. The matched fixed-quantity control also replans after publication. The point-forecast "
+        "baseline follows the repository's original submission and dispatch schedule.", "",
+        "The aware variant estimates side-specific liquidity on December 1–30 at the last open quarter-hour "
+        "inside the three-hour horizon. All 192 local-quarter and side groups had eligible December volume. "
+        "The first attempted calibration used a closed December gate and assigned zero depth everywhere. "
+        "Those superseded runs are excluded. Actual simulated corrections draw on earlier opposite-side "
+        "prints and use 0.025 MWh lots. The live tracker prioritizes delivery tracking and wear. These are "
+        "price-taking historical execution proxies. The neural artifact was available retrospectively. "
+        "Execution seeds share the same weather and prices, so the seed spread describes fill sensitivity "
+        "over this fortnight.", "",
+        "The audits independently reconstruct the awards from the stored curves, trade cash, the position "
+        "in every product, imbalance settlement, net profit, continuous energy and POI/SOC limits. "
+        "Award-dispatch and tracker MILPs can return feasible incumbents at the time limit. "
+        "Status counts, auction solver time, warning counts and fallback counts appear in the per-arm totals.", "",
+        "[Per-arm totals and auction/XBID cash](arm_totals.csv) · [Paired differences](paired_comparisons.csv) · "
+        "[Daily physical results](daily_physical.csv) · [Daily net profit](daily_net_eur.csv) · "
+        "[Auction/XBID interaction](interaction.csv) · [Input hashes](study_inputs.json)"]
+    (destination / "summary.md").write_text("\n".join(text) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -136,6 +207,7 @@ def main():
     comparisons.to_csv(args.destination / "paired_comparisons.csv", index=False)
     # The interaction subtracts the same stepped-minus-fixed contrast with XBID off.
     indexed = comparisons.set_index(["tested", "baseline"])
+    write_summary(args.destination, results, indexed, seeds)
     metrics = ["gain_eur", "delta_curtailed_mwh", "delta_imbalance_mwh", "delta_imbalance_eur"]
     no_corrections = indexed.loc[("stepped_off", "fixed_off"), metrics]
     interaction = {suffix: indexed.loc[(f"stepped_{suffix}", f"fixed_{suffix}"), metrics] - no_corrections
