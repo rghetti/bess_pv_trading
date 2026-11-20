@@ -4,13 +4,13 @@
 
 Each farm trades either day-ahead alone (DA) or DA plus IDA1, IDA2 and IDA3 (four auctions). Profit includes imbalance settlement, fees and battery wear. Wear is the modeled AC throughput charge. Internal equivalent full cycles (EFC) measure efficiency-adjusted battery throughput divided by twice nominal capacity.
 
-Absolute imbalance sums the magnitude of the quarter-hour settlement deviations. The two percentages divide absolute imbalance or curtailed energy by the farm’s curated PV generation before curtailment. Each table uses full-period energy totals. Each bar shows the full-period total.
+Absolute imbalance sums the magnitude of the quarter-hour settlement deviations. The two percentages divide absolute imbalance or curtailed energy by the farm’s curated PV generation before curtailment. Each table uses full-period energy totals. Each bar shows the full-period total, except profit, which is divided by installed PV AC power (€/MW installed).
 
 For XBID, each table entry is the median of three full-period seed results (43, 44, 45). Each XBID bar shows the median of the three full-period seed totals. Daily imbalance can exceed 100% of PV when generation is low.
 
 ## Farm 1
 
-Total curated PV generation was **640.29 MWh** over 229 delivery days.
+Installed PV AC power was **0.9533 MW**. Total curated PV generation was **640.29 MWh** over 229 delivery days.
 
 | Strategy | Profit after wear (€) | Absolute imbalance (MWh) | Imbalance / PV | Curtailment (MWh) | Curtailment / PV | Wear (€) | Internal EFC |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -23,7 +23,7 @@ Total curated PV generation was **640.29 MWh** over 229 delivery days.
 
 ## Farm 345
 
-Total curated PV generation was **1,238.17 MWh** over 229 delivery days.
+Installed PV AC power was **1.5246 MW**. Total curated PV generation was **1,238.17 MWh** over 229 delivery days.
 
 | Strategy | Profit after wear (€) | Absolute imbalance (MWh) | Imbalance / PV | Curtailment (MWh) | Curtailment / PV | Wear (€) | Internal EFC |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -36,7 +36,7 @@ Total curated PV generation was **1,238.17 MWh** over 229 delivery days.
 
 ## Farm 901
 
-Total curated PV generation was **5,019.28 MWh** over 229 delivery days.
+Installed PV AC power was **4.1600 MW**. Total curated PV generation was **5,019.28 MWh** over 229 delivery days.
 
 | Strategy | Profit after wear (€) | Absolute imbalance (MWh) | Imbalance / PV | Curtailment (MWh) | Curtailment / PV | Wear (€) | Internal EFC |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -49,7 +49,7 @@ Total curated PV generation was **5,019.28 MWh** over 229 delivery days.
 
 ## Farm 910
 
-Total curated PV generation was **7,815.55 MWh** over 229 delivery days.
+Installed PV AC power was **6.6380 MW**. Total curated PV generation was **7,815.55 MWh** over 229 delivery days.
 
 | Strategy | Profit after wear (€) | Absolute imbalance (MWh) | Imbalance / PV | Curtailment (MWh) | Curtailment / PV | Wear (€) | Internal EFC |
 |---|---:|---:|---:|---:|---:|---:|---:|

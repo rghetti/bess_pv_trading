@@ -26,7 +26,7 @@ METRICS = {
 }
 
 
-def plot_farm(farm, period, dest):
+def plot_farm(farm, period, capacity_mw, dest):
     metrics = ("curtailment_mwh", "wear_eur", "abs_imbalance_mwh", "net_profit_eur")
     fig, axes = plt.subplots(2, 2, figsize=(14, 8))
     keys = list(STRATEGIES)
@@ -34,10 +34,12 @@ def plot_farm(farm, period, dest):
     colors = [STRATEGIES[key][1] for key in keys]
     for ax, metric in zip(axes.flat, metrics):
         values = [period.loc[key, metric] for key in keys]
+        if metric == "net_profit_eur":
+            values = [value / capacity_mw for value in values]
         ax.barh(labels, values, color=colors)
         ax.invert_yaxis()
-        ax.set_xlabel(METRICS[metric])
-        ax.set_title(METRICS[metric])
+        ax.set_xlabel("Profit after wear (€/MW installed)" if metric == "net_profit_eur" else METRICS[metric])
+        ax.set_title("Profit after wear" if metric == "net_profit_eur" else METRICS[metric])
     fig.suptitle(f"Farm {farm} · Trading outcomes, 1 Jan–17 Aug 2026", fontsize=16)
     fig.tight_layout(rect=(0, 0, 1, .95), h_pad=2.0, w_pad=2.0)
     fig.savefig(dest, dpi=160, bbox_inches="tight")
@@ -68,17 +70,24 @@ def publish(report, dest):
              "Internal equivalent full cycles (EFC) measure efficiency-adjusted battery throughput divided by twice nominal capacity.", "",
              "Absolute imbalance sums the magnitude of the quarter-hour settlement deviations. "
              "The two percentages divide absolute imbalance or curtailed energy by the farm’s curated PV generation before curtailment. "
-             "Each table uses full-period energy totals. Each bar shows the full-period total.", "",
+             "Each table uses full-period energy totals. Each bar shows the full-period total, "
+             "except profit, which is divided by installed PV AC power (€/MW installed).", "",
              "For XBID, each table entry is the median of three full-period seed results (43, 44, 45). "
              "Each XBID bar shows the median of the three full-period seed totals. "
              ""
              "Daily imbalance can exceed 100% of PV when generation is low.", ""]
     for farm, group in totals.groupby("farm"):
+        # Use the saved study configuration so the rating matches the completed run.
+        config_path = report.parent / f"farm_{farm}" / "json" / "study_config.json"
+        config = json.loads(config_path.read_text())
+        capacity_mw = float(config["farms"][str(farm)]["ac_capacity_kw"]) / 1000
+        if not np.isfinite(capacity_mw) or capacity_mw <= 0:
+            raise ValueError(f"Farm {farm} must have positive finite installed PV power")
         d = daily[daily.farm.eq(farm)]
         grouped = d.groupby(["delivery_day","strategy"])[fields].median()
         period = group.groupby("strategy")[fields].median()
         np.testing.assert_allclose(group.pv_mwh, group.pv_mwh.iloc[0])
-        lines.extend([f"## Farm {farm}", "", f"Total curated PV generation was **{group.pv_mwh.iloc[0]:,.2f} MWh** over {d.delivery_day.nunique()} delivery days.", "",
+        lines.extend([f"## Farm {farm}", "", f"Installed PV AC power was **{capacity_mw:,.4f} MW**. Total curated PV generation was **{group.pv_mwh.iloc[0]:,.2f} MWh** over {d.delivery_day.nunique()} delivery days.", "",
             "| Strategy | Profit after wear (€) | Absolute imbalance (MWh) | Imbalance / PV | Curtailment (MWh) | Curtailment / PV | Wear (€) | Internal EFC |",
             "|---|---:|---:|---:|---:|---:|---:|---:|"])
         for key, (label, _, _) in STRATEGIES.items():
@@ -86,7 +95,7 @@ def publish(report, dest):
             lines.append(f"| {label} | {s.net_profit_eur:,.2f} | {s.abs_imbalance_mwh:,.2f} | {s.abs_imbalance_pct_pv:.2f}% | "
                          f"{s.curtailment_mwh:,.2f} | {s.curtailment_pct_pv:.2f}% | {s.wear_eur:,.2f} | {s.actual_internal_efc:.2f} |")
         fig = f"farm_{farm}_period_comparison.png"
-        plot_farm(farm, period, dest / fig)
+        plot_farm(farm, period, capacity_mw, dest / fig)
         lines.extend(["", f"![Period comparison for farm {farm}]({fig})", ""])
     (dest / "summary.md").write_text("\n".join(lines))
 
