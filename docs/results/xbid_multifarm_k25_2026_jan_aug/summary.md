@@ -4,9 +4,9 @@
 
 Each farm trades either day-ahead alone (DA) or DA plus IDA1, IDA2 and IDA3 (four auctions). Profit includes imbalance settlement, fees and battery wear. Wear is the modeled AC throughput charge. Internal equivalent full cycles (EFC) measure efficiency-adjusted battery throughput divided by twice nominal capacity.
 
-Absolute imbalance sums the magnitude of the quarter-hour settlement deviations. The two percentages divide absolute imbalance or curtailed energy by the farm’s curated PV generation before curtailment. Each table uses full-period energy totals. Each histogram uses one observation per delivery day and daily PV for the percentages.
+Absolute imbalance sums the magnitude of the quarter-hour settlement deviations. The two percentages divide absolute imbalance or curtailed energy by the farm’s curated PV generation before curtailment. Each table uses full-period energy totals. Each box plot uses one observation per delivery day.
 
-For XBID, each table entry is the median of three full-period seed results (43, 44, 45). Each histogram uses the daily median across the same seeds, giving each date equal weight. All strategies use common bins within each panel. The last bin includes every value at or above its labeled threshold. Daily imbalance can exceed 100% of PV when generation is low.
+For XBID, each table entry is the median of three full-period seed results (43, 44, 45). Each box plot uses the daily median across the same seeds, giving each date equal weight. Boxes show the interquartile range and median, whiskers extend to observations within 1.5 times the interquartile range, and dots show outliers. Daily imbalance can exceed 100% of PV when generation is low.
 
 ## Farm 1
 
@@ -19,7 +19,7 @@ Total curated PV generation was **640.29 MWh** over 229 delivery days.
 | Four auctions | 83,620.82 | 42.80 | 6.68% | 26.77 | 4.18% | 2,288.56 | 304.37 |
 | Four auctions + XBID | 83,963.80 | 20.22 | 3.16% | 14.62 | 2.28% | 2,266.13 | 301.39 |
 
-![Daily histograms for farm 1](farm_1_daily_histograms.png)
+![Daily box plots for farm 1](farm_1_daily_boxplots.png)
 
 ## Farm 345
 
@@ -32,7 +32,7 @@ Total curated PV generation was **1,238.17 MWh** over 229 delivery days.
 | Four auctions | 132,584.74 | 81.29 | 6.57% | 286.76 | 23.16% | 2,988.83 | 298.13 |
 | Four auctions + XBID | 139,258.31 | 46.39 | 3.75% | 200.68 | 16.21% | 2,914.59 | 290.73 |
 
-![Daily histograms for farm 345](farm_345_daily_histograms.png)
+![Daily box plots for farm 345](farm_345_daily_boxplots.png)
 
 ## Farm 901
 
@@ -45,7 +45,7 @@ Total curated PV generation was **5,019.28 MWh** over 229 delivery days.
 | Four auctions | 590,547.68 | 360.36 | 7.18% | 241.71 | 4.82% | 6,007.32 | 299.61 |
 | Four auctions + XBID | 599,048.31 | 246.55 | 4.91% | 128.19 | 2.55% | 5,931.99 | 295.85 |
 
-![Daily histograms for farm 901](farm_901_daily_histograms.png)
+![Daily box plots for farm 901](farm_901_daily_boxplots.png)
 
 ## Farm 910
 
@@ -58,4 +58,4 @@ Total curated PV generation was **7,815.55 MWh** over 229 delivery days.
 | Four auctions | 958,066.30 | 771.52 | 9.87% | 274.16 | 3.51% | 14,064.47 | 280.58 |
 | Four auctions + XBID | 961,837.94 | 371.18 | 4.75% | 147.40 | 1.89% | 13,640.65 | 272.13 |
 
-![Daily histograms for farm 910](farm_910_daily_histograms.png)
+![Daily box plots for farm 910](farm_910_daily_boxplots.png)

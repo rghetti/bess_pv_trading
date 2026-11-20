@@ -6,7 +6,6 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.ticker import MaxNLocator
 import numpy as np
 import pandas as pd
 
@@ -28,31 +27,25 @@ METRICS = {
 
 
 def plot_farm(farm, daily, dest):
-    fig, axes = plt.subplots(3, 2, figsize=(12, 9))
-    for ax, (metric, title) in zip(axes.flat, METRICS.items()):
+    metrics = ("curtailment_mwh", "wear_eur", "abs_imbalance_mwh", "net_profit_eur")
+    fig, axes = plt.subplots(2, 2, figsize=(13, 9))
+    labels = [value[0] for value in STRATEGIES.values()]
+    colors = [value[1] for value in STRATEGIES.values()]
+    for ax, metric in zip(axes.flat, metrics):
         series = daily[metric].unstack("strategy")
-        # Fold the sparse tail into a labeled bin while retaining every day.
-        cap = float(np.quantile(series, .97))
-        low = min(0., float(series.min().min()))
-        cap = max(cap, low + 1e-6)
-        step = (cap - low) / 16
-        edges = np.r_[np.linspace(low, cap, 17), cap + step]
-        for key, (label, color, style) in STRATEGIES.items():
-            counts, _ = np.histogram(np.minimum(series[key], cap), bins=edges)
-            assert counts.sum() == len(series)
-            ax.stairs(counts, edges, label=label, color=color, linestyle=style, linewidth=1.8)
-        ticks = np.linspace(low, cap, 5)
-        ax.set_xticks([*ticks[:-1], cap + step / 2],
-                      [*(f"{v:,.3g}" for v in ticks[:-1]), f"≥{cap:,.3g}"])
-        ax.set_title(title, loc="left", fontsize=12)
-        ax.set_ylabel("Days")
-        ax.yaxis.set_major_locator(MaxNLocator(integer=True, nbins=5))
+        boxes = ax.boxplot([series[key].dropna().to_numpy() for key in STRATEGIES],
+                           patch_artist=True, showfliers=True,
+                           medianprops={"color": "#222222", "linewidth": 1.7},
+                           flierprops={"marker": ".", "markersize": 3, "alpha": .35})
+        for box, color in zip(boxes["boxes"], colors):
+            box.set_facecolor(color)
+            box.set_alpha(.7)
+        ax.set_xticks(range(1, 5), labels, rotation=15, ha="right")
+        ax.set_title(METRICS[metric], loc="left", fontsize=12)
         ax.grid(axis="y", alpha=.22)
         ax.spines[["right", "top"]].set_visible(False)
-    handles, labels = axes.flat[0].get_legend_handles_labels()
-    fig.suptitle(f"Farm {farm} · Daily trading outcomes", fontsize=19, y=.98)
-    fig.legend(handles, labels, loc="upper center", ncol=4, bbox_to_anchor=(.5,.94), frameon=False)
-    fig.tight_layout(rect=(0,0,1,.90), h_pad=1.6)
+    fig.suptitle(f"Farm {farm} · Daily trading outcomes", fontsize=19)
+    fig.tight_layout(rect=(0, 0, 1, .95), h_pad=2.2)
     fig.savefig(dest, dpi=160, bbox_inches="tight")
     plt.close(fig)
 
@@ -81,10 +74,10 @@ def publish(report, dest):
              "Internal equivalent full cycles (EFC) measure efficiency-adjusted battery throughput divided by twice nominal capacity.", "",
              "Absolute imbalance sums the magnitude of the quarter-hour settlement deviations. "
              "The two percentages divide absolute imbalance or curtailed energy by the farm’s curated PV generation before curtailment. "
-             "Each table uses full-period energy totals. Each histogram uses one observation per delivery day and daily PV for the percentages.", "",
+             "Each table uses full-period energy totals. Each box plot uses one observation per delivery day.", "",
              "For XBID, each table entry is the median of three full-period seed results (43, 44, 45). "
-             "Each histogram uses the daily median across the same seeds, giving each date equal weight. "
-             "All strategies use common bins within each panel. The last bin includes every value at or above its labeled threshold. "
+             "Each box plot uses the daily median across the same seeds, giving each date equal weight. "
+             "Boxes show the interquartile range and median, whiskers extend to observations within 1.5 times the interquartile range, and dots show outliers. "
              "Daily imbalance can exceed 100% of PV when generation is low.", ""]
     for farm, group in totals.groupby("farm"):
         d = daily[daily.farm.eq(farm)]
@@ -98,9 +91,9 @@ def publish(report, dest):
             s = period.loc[key]
             lines.append(f"| {label} | {s.net_profit_eur:,.2f} | {s.abs_imbalance_mwh:,.2f} | {s.abs_imbalance_pct_pv:.2f}% | "
                          f"{s.curtailment_mwh:,.2f} | {s.curtailment_pct_pv:.2f}% | {s.wear_eur:,.2f} | {s.actual_internal_efc:.2f} |")
-        fig = f"farm_{farm}_daily_histograms.png"
+        fig = f"farm_{farm}_daily_boxplots.png"
         plot_farm(farm, grouped, dest / fig)
-        lines.extend(["", f"![Daily histograms for farm {farm}]({fig})", ""])
+        lines.extend(["", f"![Daily box plots for farm {farm}]({fig})", ""])
     (dest / "summary.md").write_text("\n".join(lines))
 
 
