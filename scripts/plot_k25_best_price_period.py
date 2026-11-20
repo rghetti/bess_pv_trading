@@ -1,4 +1,4 @@
-"""Plot audited period totals with best-price execution for the four-auction XBID case."""
+"""Plot audited period totals with best-price execution for both XBID strategies."""
 import argparse
 import json
 from pathlib import Path
@@ -22,9 +22,11 @@ def load_periods(report, repricing):
     best = pd.read_csv(repricing)
     best["farm"] = best.farm.str.removeprefix("farm_").astype(int)
     key = ["farm", "arm"]
-    target = period.arm.str.startswith("all_auctions_xbid_")
+    target = period.arm.str.contains("_xbid_", regex=False)
     expected = period.loc[target].set_index(key).sort_index()
-    matched = best[best.arm.str.startswith("all_auctions_xbid_")].set_index(key).sort_index()
+    matched = best.set_index(key).sort_index()
+    if not matched.index.is_unique:
+        raise ValueError("Duplicate farm and seed in repricing results")
     pd.testing.assert_index_equal(expected.index, matched.index)
     for baseline, archived in [("profit_random", "net_profit_eur"), ("abs_imbalance_random", "abs_imbalance_mwh"),
                                ("gross_random", "filled_mwh")]:
@@ -44,9 +46,9 @@ def publish(report, repricing, dest):
     dest.mkdir(parents=True, exist_ok=True)
     lines = ["# Four-farm K25 period comparisons with best-price XBID execution",
              "", f"{audit['start_date']} through {audit['end_date']}, Italian NORD.",
-             "", "The fourth column reprices the recorded four-auction XBID requests using the highest eligible bids for sales and the lowest eligible asks for purchases. It uses full eligible depth for up to one hour. Profit and absolute imbalance use the resulting fills and settlement. Curtailment and wear come from the original fixed dispatch. DA + XBID uses the original random matcher. XBID values are medians across seeds 43, 44 and 45, calculated after summing over the full period.",
-             "", "| Farm | PV AC (MW) | Battery (MWh) | Max discharge (MW) | Four auctions + XBID profit after wear (€) | Absolute imbalance (MWh) |",
-             "|---|---:|---:|---:|---:|---:|"]
+             "", "The second and fourth columns reprice the recorded DA + XBID and four-auction + XBID requests using the highest eligible bids for sales and the lowest eligible asks for purchases. Both use full eligible depth for up to one hour. Profit and absolute imbalance use the resulting fills and settlement. Curtailment and wear come from the original fixed dispatch. XBID values are medians across seeds 43, 44 and 45, calculated after summing over the full period.",
+             "", "| Farm | PV AC (MW) | Battery (MWh) | Max discharge (MW) | DA + XBID profit after wear (€) | DA + XBID absolute imbalance (MWh) | Four auctions + XBID profit after wear (€) | Four auctions + XBID absolute imbalance (MWh) |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|"]
     descriptions = []
     data = []
     for farm, block in period.groupby(level="farm"):
@@ -67,7 +69,7 @@ def publish(report, repricing, dest):
         for ax, (metric, title) in zip(axes.flat, metrics):
             bars = ax.bar(pos, totals[metric], color=[s[1] for s in STRATEGIES.values()], width=.64)
             ax.set_title(title, loc="left", fontsize=12, fontweight="semibold")
-            ax.set_xticks(pos, ["DA", "DA + XBID\nrandom", "Four auctions", "Four auctions + XBID\nbest price"])
+            ax.set_xticks(pos, ["DA", "DA + XBID\nbest price", "Four auctions", "Four auctions + XBID\nbest price"])
             ax.tick_params(axis="both", length=0, pad=6)
             ax.spines[["top", "right", "left"]].set_visible(False)
             ax.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
@@ -83,8 +85,9 @@ def publish(report, repricing, dest):
         image = f"farm_{farm}_period_comparison.png"
         fig.savefig(dest / image, dpi=160)
         plt.close(fig)
+        da = totals.loc["da_xbid"]
         best = totals.loc["all_auctions_xbid"]
-        lines.append(f"| {farm} | {pv:g} | {capacity:g} | {output:g} | {best.net_profit_eur:,.2f} | {best.abs_imbalance_mwh:,.2f} |")
+        lines.append(f"| {farm} | {pv:g} | {capacity:g} | {output:g} | {da.net_profit_eur:,.2f} | {da.abs_imbalance_mwh:,.2f} | {best.net_profit_eur:,.2f} | {best.abs_imbalance_mwh:,.2f} |")
         descriptions.extend(["", f"## Farm {farm}", "", caption, "", f"![Farm {farm} results]({image})"])
     (dest / "summary.md").write_text("\n".join(lines + descriptions) + "\n")
     pd.DataFrame(data).to_csv(dest / "plotted_values.csv", index=False)
