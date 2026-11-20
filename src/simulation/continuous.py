@@ -153,7 +153,8 @@ class ContinuousReplay:
             raise ValueError("continuous_optimization.checkpoint_enabled must be a boolean")
         if self.resume and not self.checkpoint_enabled:
             raise ValueError("Cannot resume a continuous replay when checkpointing is disabled")
-        self.current_only = strategy == "current_auction_only"
+        self.reference_auction = config.get("benchmark_policy", {}).get("auction", "integrated")
+        self.current_only = strategy == "current_auction_only" or self.reference_auction in {"rsm1", "forecast_nomination"}
         self.perfect = strategy == "perfect_pv"
         self.perfect_reoptimizes = config["continuous_optimization"].get(
             "perfect_pv_reoptimize_at_each_auction", False)
@@ -347,7 +348,9 @@ class ContinuousReplay:
             return np.asarray(self.prepared["full_realized_pv"])[indices].copy(), {
                 "pv_forecast_policy": "perfect_pv_reference",
                 "pv_forecast_vintage_utc": None, "pv_forecast_available_at_utc": None}
-        if self.config.get("research_information", {}).get("pv_updates", "latest") == "frozen_initial":
+        freeze_gate = (self.config.get("benchmark_policy", {}).get("freeze_auction_pv", False)
+                       and auction in {"DA", "IDA1", "IDA2", "IDA3"})
+        if freeze_gate or self.config.get("research_information", {}).get("pv_updates", "latest") == "frozen_initial":
             from .research_inputs import frozen_initial_pv
             return frozen_initial_pv(self, cutoff, starts)
         bundle = self.prepared["forecast_provider"](cutoff, starts)
@@ -496,33 +499,32 @@ class ContinuousReplay:
         pv_policy = ensemble_settings.get("planning_policy", "envelope")
         deterministic_forecast = forecast.copy()
         deterministic_provenance = dict(provenance)
+        mean_vintages = {}
         if not self.perfect and ensemble_settings.get("enabled", False) and pv_policy == "ensemble_mean":
-            # Project each interval with the newest eligible ensemble for its day.
             from .continuous_inputs import ensemble_at_cutoff
-
             forecast = forecast.copy()
-            for index, product in enumerate(self.planning_grid.interval_ids[update_first:stop_global]):
-                source_day = self.day_for_product[product]
-                source = self.daily[source_day]
-                info = self.prepared["provenance"]["pv_ensemble"][source_day]
-                local = self.index[product] - self.day_offsets[source_day]
-                values, _, _ = ensemble_at_cutoff(source, info, cutoff, [source["grid"].starts[local]])
-                forecast[index] = float(np.mean(values))
-            _, _, target_info = ensemble_at_cutoff(daily, self.prepared["provenance"]["pv_ensemble"][day],
-                                                   cutoff, day_grid.starts[first:])
-            provenance = {**provenance, "pv_forecast_policy": "available_weather_ensemble_mean",
-                "pv_forecast_vintage_utc": target_info["forecast_vintage_utc"],
-                "pv_forecast_available_at_utc": target_info["available_at_utc"]}
+            products = self.planning_grid.interval_ids[update_first:stop_global]
+            # All requested starts for one delivery day share one available issue at this cutoff.
+            for source_day in dict.fromkeys(self.day_for_product[p] for p in products):
+                indices = [i for i, p in enumerate(products) if self.day_for_product[p] == source_day]
+                values, _, info = ensemble_at_cutoff(self.daily[source_day],
+                    self.prepared["provenance"]["pv_ensemble"][source_day], cutoff, update_starts[indices])
+                forecast[indices] = values.mean(axis=0)
+                mean_vintages[source_day] = dict(pv_forecast_policy="available_weather_ensemble_mean",
+                    pv_forecast_vintage_utc=info["forecast_vintage_utc"],
+                    pv_forecast_available_at_utc=info["available_at_utc"])
+            provenance = {**provenance, **mean_vintages[day]}
         by_product = dict(zip(self.planning_grid.interval_ids[update_first:stop_global], map(float, forecast)))
         # MPC boundary projection always uses deterministic PV, even for ensemble auctions.
         projection_pv = dict(zip(self.planning_grid.interval_ids[update_first:stop_global], map(float, deterministic_forecast)))
         # Projection intervals may belong to another day's frozen ensemble.
         for product, start, value in zip(self.planning_grid.interval_ids[update_first:stop_global], update_starts, forecast):
+            if (self.config.get("benchmark_policy") and pv_policy == "ensemble_stochastic"
+                    and self.index[product] >= first_global):
+                # Record the deterministic diagnostic and the actual ensemble mean below.
+                continue
             row_provenance = dict(provenance)
-            if not self.perfect and ensemble_settings.get("enabled", False) and pv_policy == "ensemble_mean":
-                info = self.prepared["provenance"]["pv_ensemble"][self.day_for_product[product]]
-                row_provenance.update(pv_forecast_vintage_utc=info["forecast_vintage_utc"],
-                                      pv_forecast_available_at_utc=info["available_at_utc"])
+            row_provenance.update(mean_vintages.get(self.day_for_product[product], {}))
             self.forecast_inputs.append({"delivery_day": day, "auction": event.auction,
                 "cutoff_utc": cutoff.isoformat(), "interval_start_utc": str(start),
                 "pv_ac_forecast_mw": value,
@@ -580,10 +582,12 @@ class ContinuousReplay:
             known = {auction: prices[auction][first:] for auction in self.known[day]}
         pv = np.asarray([by_product[product] for product in grid.interval_ids])
         stochastic = not self.perfect and ensemble_settings.get("enabled", False) and pv_policy == "ensemble_stochastic"
+        matched_loss = self.config.get("benchmark_policy", {}).get("matched_auction_loss", False)
+        residual_planning = stochastic or matched_loss
         bundle, tree = synthetic_price_tree(grid, pv, selected, base_prices=base,
             stage_spreads=spreads, known_prices=known, residual_scale=0.0,
             branch_values=(0.0,), branch_probabilities=(1.0,), decision_cutoff=cutoff,
-            imbalance_price=0.0 if stochastic else float(self.trading.get("imbalance_price_eur_per_mwh", 0.0)),
+            imbalance_price=0.0 if residual_planning else float(self.trading.get("imbalance_price_eur_per_mwh", 0.0)),
             seed=int(self.config["solver"].get("seed", 0)))
         if not self.perfect and ensemble_settings.get("enabled", False):
             from .continuous_inputs import ensemble_at_cutoff
@@ -597,7 +601,8 @@ class ContinuousReplay:
                 bundle, tree = shared_dispatch_pv_tree(bundle, tree, grid, values, member_ids)
             if not include_det and pv_policy not in ("ensemble_mean", "deterministic"):
                 # Execution snapshots use the first weather member in this sensitivity.
-                provenance = {**provenance, "pv_forecast_policy": "frozen_first_weather_member",
+                provenance = {**provenance, "pv_forecast_policy": ("latest_available_ensemble_first_member_in_snapshot"
+                        if ensemble_settings.get("cycle_updates") == "latest_available" else "frozen_first_weather_member"),
                     "pv_forecast_vintage_utc": ensemble_info["forecast_vintage_utc"],
                     "pv_forecast_available_at_utc": ensemble_info["available_at_utc"]}
             provenance.update(pv_scenario_count=len(bundle.scenario_ids),
@@ -613,12 +618,23 @@ class ContinuousReplay:
                 "scenario_id": "deterministic", **{**provenance, **deterministic_provenance},
                 "scenario_probability": provenance["scenario_probability"] if include_det else None}
                 for start, value in zip(grid.starts, deterministic_target))
-            for member_index, member in enumerate(members):
-                self.forecast_inputs.extend({"delivery_day": day, "auction": event.auction,
-                    "cutoff_utc": cutoff.isoformat(), "interval_start_utc": str(start),
-                    "pv_ac_forecast_mw": float(value), "forecast_role": "target_delivery",
-                    "scenario_id": f"weather_{member}", **provenance}
-                    for start, value in zip(grid.starts, ensemble[member_index]))
+            # The benchmark pins every issued member curve once per farm. Reference
+            # that immutable cache in checkpoints instead of duplicating it at every gate.
+            if self.config.get("benchmark_policy"):
+                provenance.update(ensemble_values_sha256=ensemble_info["values_sha256"],
+                                  ensemble_member_ids=list(members))
+                if stochastic:
+                    self.forecast_inputs.extend({"delivery_day": day, "auction": event.auction,
+                        "cutoff_utc": cutoff.isoformat(), "interval_start_utc": str(start),
+                        "pv_ac_forecast_mw": float(mean), "forecast_role": "ensemble_mean_diagnostic",
+                        **provenance} for start, mean in zip(grid.starts, ensemble.mean(axis=0)))
+            else:
+                for member_index, member in enumerate(members):
+                    self.forecast_inputs.extend({"delivery_day": day, "auction": event.auction,
+                        "cutoff_utc": cutoff.isoformat(), "interval_start_utc": str(start),
+                        "pv_ac_forecast_mw": float(value), "forecast_role": "target_delivery",
+                        "scenario_id": f"weather_{member}", **provenance}
+                        for start, value in zip(grid.starts, ensemble[member_index]))
         masks = {auction: tuple(first + index in next(item.eligible_intervals for item in schedule
             if item.auction == auction) for index in range(len(grid.interval_ids))) for auction in tree.bid_nodes}
         target_products = set(day_grid.interval_ids)
@@ -691,13 +707,13 @@ class ContinuousReplay:
         inputs = OptimizationInput(grid=grid, plant=self.plant, state=boundary, market=market,
             scenarios=bundle, tree=tree, auction_eligibility=masks,
             imbalance_penalty_eur_per_mwh=(ensemble_settings["planning_imbalance_penalty_eur_per_mwh"]
-                if stochastic else self.trading["imbalance_penalty_eur_per_mwh"]),
+                if residual_planning else self.trading["imbalance_penalty_eur_per_mwh"]),
             terminal_target_mwh=terminal, terminal_minimum_mwh=terminal_minimum,
             terminal_target_soc_percent=terminal_soc,
             terminal_minimum_soc_percent=configured_minimum_soc,
             degradation=self.aging,
             grid_import_fee_eur_per_mwh=self.trading["grid_import_fee_eur_per_mwh"],
-            optimize_imbalances=True if stochastic else self.trading.get("optimize_imbalances", True),
+            optimize_imbalances=True if residual_planning else self.trading.get("optimize_imbalances", True),
             imbalance_cvar_confidence=ensemble_settings.get("cvar_confidence", 0.95) if stochastic else 0.95,
             imbalance_cvar_weight_eur_per_mwh=ensemble_settings.get("cvar_weight_eur_per_mwh", 0.0) if stochastic else 0.0,
             imbalance_limit_mwh=self.trading.get("imbalance_limit_mwh"),
@@ -861,7 +877,11 @@ class ContinuousReplay:
 
     def _build_model(self, inputs):
         """Build the planning model using the standard exact-PV reduction."""
-        return build_model(inputs)
+        if self.config.get("benchmark_policy", {}).get("matched_auction_loss") and self.reference_auction == "integrated":
+            return build_model(inputs, continuous_imbalance=True, balance_expected_delivery=True)
+        if self.reference_auction == "integrated":
+            return build_model(inputs)
+        return build_model(inputs, auction_policy=self.reference_auction)
 
     def _submit(self, event, *, dispatch_after_award=False, retry_inputs=None):
         """Submit one immutable order and scope every change to its delivery book."""
@@ -1037,6 +1057,14 @@ class ContinuousReplay:
                 for index in sorted(midnight_boundaries)}
         if validation.warnings and self.progress:
             self.progress(f"Continuous {self.strategy} {day}/{auction}: {validation.warnings[0]}")
+        if self.config.get("benchmark_policy", {}).get("matched_auction_loss") and self.reference_auction == "integrated":
+            residual = result.arrays["grid_mw"] * inputs.grid.delta_hours - result.arrays["net_position_mwh"]
+            adjustable = np.any(list(inputs.auction_eligibility.values()), axis=0)
+            mean = inputs.scenarios.probabilities @ residual
+            error = float(np.max(np.abs(mean[adjustable]), initial=0.))
+            if error > self.numerical_tolerances.physical_absolute:
+                raise ValueError("Expected PV delivery does not back the benchmark nomination")
+            diagnostic["maximum_expected_nomination_error_mwh"] = error
         diagnostic["expected_auction_revenue_eur"] = float(np.dot(
             inputs.scenarios.probabilities, result.components["auction_revenue"]))
         self.solves.append(diagnostic)
@@ -1173,6 +1201,8 @@ class ContinuousReplay:
         self._update_projection_actuals()
         if self.realtime is not None:
             self.realtime.issue(event.payload, event.at)
+            if self.xbid is not None:
+                self.xbid.correct(event.payload, event.at)
             return
         product = self.grid.interval_ids[event.payload]
         commands, detail, policy, target = self._commands(product)

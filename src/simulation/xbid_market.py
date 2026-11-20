@@ -145,6 +145,7 @@ class XbidMarket:
         products = records.product_us.to_numpy(dtype=np.int64)
         self._prices = records.price.to_numpy(dtype=float)
         self._lots = integer_lots.astype(np.int64)
+        self._original_lots = self._lots
         self._historical_buy = records.side.eq("buy").to_numpy()
         self._occurrences = records.occurrence.to_numpy(dtype=np.int64)
         self._offers, self._offer_names = pd.factorize(records.offer_id)
@@ -161,13 +162,38 @@ class XbidMarket:
             self._group_lots = np.maximum(buys, sells).astype(np.int64)
         else:
             self._groups = self._group_lots = np.array([], dtype=np.int64)
+        self._original_group_lots = self._group_lots
         self._retired = set()
         self._group_side = {}
 
-    def fork(self):
-        """Independent empty consumption state over the same immutable records and seed."""
+    def __setstate__(self, state):
+        """Older prepared markets stored only the full-sized leg and mirror-group arrays."""
+        self.__dict__.update(state)
+        self._original_lots = state.get("_original_lots", self._lots)
+        self._original_group_lots = state.get("_original_group_lots", self._group_lots)
+
+    def fork(self, *, seed=None, liquidity_fraction=None):
+        """Start independent consumption with the same depth unless a new fraction is supplied."""
+        if liquidity_fraction is None:
+            liquidity_fraction = self.provenance.get("liquidity_fraction", 1.0)
+        if not 0 < liquidity_fraction <= 1:
+            raise ValueError("XBID liquidity fraction must be in (0, 1]")
         other = copy(self)
         other._retired, other._group_side = set(), {}
+        other.seed = self.seed if seed is None else seed
+        other._lots, other._group_lots = self._original_lots, self._original_group_lots
+        if liquidity_fraction != 1:
+            other._lots = np.floor(self._original_lots * liquidity_fraction).astype(np.int64)
+            buys = np.bincount(self._groups, weights=other._lots * self._historical_buy)
+            sells = np.bincount(self._groups, weights=other._lots * ~self._historical_buy)
+            other._group_lots = np.maximum(buys, sells).astype(np.int64)
+        identity = [PROXY_VERSION, str(self.first_day), str(self.last_day), other.seed,
+                    self.provenance["records_sha256"]]
+        if liquidity_fraction != 1:
+            identity.append(liquidity_fraction)
+        other.fingerprint = _digest(identity)
+        other.provenance = {**self.provenance, "fingerprint": other.fingerprint, "seed": other.seed,
+                            "liquidity_fraction": liquidity_fraction}
         return other
 
     def checkpoint(self):
@@ -212,7 +238,7 @@ class XbidMarket:
         # Matching records lack a shared trade ID. A group can contain genuine
         # separate executions on both sides. Suppress all opposing legs once a
         # side consumes any member rather than assuming independent liquidity.
-        eligible = [i for i in indices if i not in self._retired and
+        eligible = [i for i in indices if self._lots[i] and i not in self._retired and
                     self._group_side.get(int(self._groups[i]), historical_buy) == historical_buy]
         return eligible, (phase, opening, earliest)
 
@@ -259,13 +285,13 @@ class XbidMarket:
             group_key = [start.isoformat(), event.isoformat(), price]
             offer_id = str(self._offer_names[self._offers[i]])
             fills.append({
-                "row_id": _digest([*group_key, award_side, offer_id, lots, int(self._occurrences[i])]),
+                "row_id": _digest([*group_key, award_side, offer_id, int(self._original_lots[i]), int(self._occurrences[i])]),
                 "occurrence": int(self._occurrences[i]),
                 "liquidity_group_id": _digest(group_key), "source_id": str(self._source_names[self._sources[i]]),
                 "offer_id": offer_id, "decision_time_utc": at.isoformat(), "product_start_utc": start.isoformat(),
                 "event_time_utc": event.isoformat(), "historical_side": award_side, "phase": phase,
                 "phase_open_utc": opening.isoformat(), "window_start_utc": earliest.isoformat(),
-                "awarded_quantity_mw": lots / 10, "row_capacity_mwh": lots * LOT_MWH,
+                "awarded_quantity_mw": int(self._original_lots[i]) / 10, "row_capacity_mwh": lots * LOT_MWH,
                 "group_capacity_mwh": int(self._group_lots[group]) * LOT_MWH,
                 "signed_mwh": signed, "price_eur_per_mwh": price, "cashflow_eur": signed * price,
             })

@@ -426,11 +426,11 @@ class MpcInput:
                 continue
             if name.endswith(("available_at_utc", "vintage_utc")) and value is not None and pd.Timestamp(value) > known_at:
                 raise ValueError(f"MPC forecast {name} is after the cutoff")
-        # Weighted shared-first recourse uses the same expected first-step term;
-        # oracle, forecast-price and other recourse variants remain separate studies.
-        ensemble_weighted = (self.policy == "ensemble_mpc_adaptive"
-            and self.settings.recourse_mode == "first_action_only"
-            and self.settings.first_interval_priority == "weighted")
+        # The expected absolute first-step error is defined for shared open-loop
+        # controls and for adaptive recourse with a common first command.
+        ensemble_weighted = (self.settings.first_interval_priority == "weighted"
+            and (self.policy == "ensemble_mpc" or
+                 self.policy == "ensemble_mpc_adaptive" and self.settings.recourse_mode == "first_action_only"))
         if self.settings.first_interval_priority != "none" and (
                 (self.policy != "deterministic_mpc" and not ensemble_weighted)
                 or self.settings.planning_objective not in {"imbalance_and_costs", "imbalance_then_costs"}

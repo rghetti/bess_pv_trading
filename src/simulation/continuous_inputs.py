@@ -15,6 +15,7 @@ import pandas as pd
 
 from ..data import config_path, night_window_mask
 from ..data.gme import native_price_resolution_minutes
+from ..data.ensemble_inventory import ensemble_weather_view
 from ..domain import DeliveryGrid, PlantParameters, battery_parameters_from_config
 from ..markets import AuctionCalendar
 from ..optimization.prepared import terminal_minimum_energy_mwh
@@ -304,7 +305,7 @@ def _prepare_pv_ensembles(config, days_data, progress=None, *, cycle_overrides=N
                 else config_path(config, settings["zarr"]))
             if source not in datasets:
                 datasets[source] = stack.enter_context(xr.open_zarr(source, consolidated=True, chunks=None))
-            dataset = datasets[source]
+            dataset = ensemble_weather_view(datasets[source])
             members = tuple(str(value) for value in dataset.member.values)
             expected = settings.get("member_count", "auto")
             if (not members or len(set(members)) != len(members)
@@ -412,6 +413,7 @@ def _prepare_ensemble_updates(config, days_data, base_provenance, progress=None)
     candidates = {}
     for path in paths:
         with xr.open_zarr(path, consolidated=True, chunks=None) as dataset:
+            dataset = ensemble_weather_view(dataset)
             cycles = pd.DatetimeIndex(pd.to_datetime(dataset.cycle_time.values, utc=True))
             max_lead = pd.to_timedelta(dataset.lead_time.values).max()
             for cycle in cycles:

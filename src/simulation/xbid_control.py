@@ -51,10 +51,13 @@ class XbidControl:
         self.adviser_policy = settings.get("adviser_policy", "dispatch_residual")
         if getattr(replay, "step_policy", False) and self.adviser_policy != "tracker_lot_milp":
             raise ValueError("Price-contingent auctions require the XBID tracker with pending-offer headroom")
-        if self.adviser_policy not in {"dispatch_residual", "tracker_lot_milp"}:
+        if self.adviser_policy not in {"dispatch_residual", "tracker_lot_milp", "forecast_only", "forecast_soc"}:
             raise ValueError(f"Unknown XBID adviser policy {self.adviser_policy!r}")
-        if replay.dispatch_policy != "track_committed_grid" or replay.perfect:
-            raise ValueError("XBID corrections require causal forecasts and greedy committed-grid execution")
+        allowed = {"track_committed_grid", "causal_track_committed_grid", "deterministic_mpc"}
+        if replay.dispatch_policy not in allowed or replay.perfect:
+            raise ValueError("XBID requires a supported forecast-only controller")
+        if self.adviser_policy == "tracker_lot_milp" and replay.dispatch_policy != "track_committed_grid":
+            raise ValueError("The lot optimizer models greedy grid tracking")
         if replay.aging.mode != "constant_throughput":
             raise ValueError("The XBID deterministic adviser requires throughput wear")
         self.mpc_settings = MpcSettings.from_config(replay.config)
@@ -73,8 +76,10 @@ class XbidControl:
             raise ValueError("XBID horizon_minutes must be positive")
         prepared_market = replay.prepared.get("xbid_market")
         if prepared_market is None:
-            self.pool = XbidMarket.from_database(config_path(replay.config, settings["database"]),
+            prepared_market = XbidMarket.from_database(config_path(replay.config, settings["database"]),
                 replay.days[0], replay.days[-1], settings["seed"])
+        if "seed" in settings:
+            self.pool = prepared_market.fork(seed=settings["seed"], liquidity_fraction=settings.get("liquidity_fraction", 1.0))
         else:
             self.pool = prepared_market.fork()
         self.replay = replay
@@ -148,6 +153,9 @@ class XbidControl:
         pv, provenance = replay._forecast(cutoff, delivery_starts[index:horizon_stop], "xbid_advisory", causal=True)
         locked = replay.pending[full.interval_ids[index]]
         charge, discharge, curtailment = locked["commands"]
+        utilization = locked.get("detail", {}).get("pv_utilization_fraction")
+        if utilization is not None:
+            curtailment = (1 - utilization) * float(pv[0])
         projected, _ = execute_interval(state=replay.state, start=full.starts[index], end=full.ends[index],
             pv_ac_mw=float(pv[0]), requested_charge_mw=charge, requested_discharge_mw=discharge,
             requested_curtailment_mw=curtailment, plant=replay.plant, degradation_settings=replay.aging,
@@ -181,6 +189,11 @@ class XbidControl:
             tradable_provisional_ida3_gross_mwh=sum(map(abs, tradable)))
         # The locked current quarter ends at boundary zero. A target there charges a
         # constant projected deviation; it cannot steer a future battery action.
+        if self.adviser_policy in {"forecast_only", "forecast_soc"}:
+            decision.update(adviser_policy=self.adviser_policy, status="rule", has_plan=False,
+                horizon_intervals=len(horizon.starts), **provenance)
+            self._correct_forecast(cutoff, horizon, projected, pv[1:], open_set, commitments, provisional, forecasts)
+            return
         mpc_settings = self.mpc_settings
         target_index = None
         if self.terminal_soc_policy == "midnight_in_trading_window":
@@ -240,6 +253,7 @@ class XbidControl:
         else:
             result = solve_mpc(inputs, solver)
         decision.update(status=result.status, has_plan=result.plan is not None,
+            runtime_seconds=result.diagnostics.get("runtime_seconds"),
             horizon_start_utc=pd.Timestamp(horizon.starts[0]).isoformat(),
             horizon_end_utc=pd.Timestamp(horizon.ends[-1]).isoformat(),
             projected_energy_mwh=projected.energy_mwh, current_forecast_pv_mw=float(pv[0]),
@@ -311,6 +325,52 @@ class XbidControl:
                 residual_mwh=grid_mwh - inputs.planning_position_mwh[t], requested_mwh=requested,
                 available_mwh=available, filled_mwh=sum(fill["signed_mwh"] for fill in matched), **evidence))
 
+    def _correct_forecast(self, cutoff, grid, projected, pv, open_set, committed, provisional, forecasts):
+        """Trade forecast errors, optionally restoring storage toward its SOC reference.
+
+        Roll forward with the binding position after actual proxy fills. Illiquid
+        and already-closed quarters also consume projected inventory.
+        """
+        replay = self.replay
+        battery = self.advisory_plant.battery
+        reference = battery.capacity_mwh * self.mpc_settings.terminal_soc_target_percent / 100
+        for t, (product, start, end, duration) in enumerate(zip(grid.interval_ids, grid.starts, grid.ends, grid.delta_hours)):
+            position = committed[t] + provisional[t]
+            target = float(pv[t]) * duration
+            adjustment = 0.0
+            if self.adviser_policy == "forecast_soc":
+                energy = projected.energy_mwh * (1 - battery.self_discharge_per_hour) ** duration
+                excess = energy - np.clip(reference, battery.energy_min_mwh, battery.maximum_energy)
+                adjustment = excess * battery.eta_discharge if excess >= 0 else excess / battery.eta_charge
+                adjustment = float(np.clip(adjustment, -battery.max_power_mw * duration, battery.max_power_mw * duration))
+                target += adjustment
+            lo, hi = -replay.plant.poi_import_mw * duration, replay.plant.poi_export_mw * duration
+            target = float(np.clip(target, lo, hi))
+            if start in open_set:
+                desired = target - position
+                limited = float(np.clip(desired, lo - committed[t], hi - committed[t]))
+                order = quantize_mwh(limited)
+                side = "sell" if order > 0 else "buy"
+                available = self.pool.available_mwh(cutoff, start, side) if order else 0.0
+                matches = self.pool.match(cutoff, start, order) if order else []
+                for fill in matches:
+                    self._book(cutoff, start, product, fill)
+                filled = sum(fill["signed_mwh"] for fill in matches)
+                self.requests.append(dict(cutoff_utc=cutoff.isoformat(), delivery_start_utc=start.isoformat(),
+                    interval_id=product, adviser_policy=self.adviser_policy, forecast_pv_mw=pv[t],
+                    projected_start_mwh=projected.energy_mwh, reference_soc_mwh=reference,
+                    soc_adjustment_mwh=adjustment, binding_position_mwh=committed[t], provisional_ida3_mwh=provisional[t],
+                    planning_position_mwh=position, planned_grid_mwh=target, planned_curtailment_mwh=0.,
+                    provisional_ida3_source_cutoff_utc=forecasts[product][1] if product in forecasts else None,
+                    provisional_ida3_source_auction="IDA2" if product in forecasts else None,
+                    poi_headroom_mwh=hi-target, binding_limited_desired_mwh=limited, recoverable_curtailment_mwh=0.,
+                    residual_mwh=desired, desired_mwh=desired, requested_mwh=order, available_mwh=available, filled_mwh=filled))
+                position += filled
+            projected, _ = execute_interval(state=projected, start=start, end=end, pv_ac_mw=float(pv[t]),
+                requested_charge_mw=0., requested_discharge_mw=0., requested_curtailment_mw=0.,
+                plant=self.advisory_plant, degradation_settings=replay.aging,
+                dispatch_policy="track_committed_grid", grid_target_mw=position / duration)
+
     def limit_retained_auction_orders(self, inputs, auction, quantities):
         """Preserve a fallback plan within the POI room left after intervening XBID fills."""
         if not self.positions:
@@ -362,6 +422,8 @@ class XbidControl:
 
     def save(self, destination):
         columns = REQUEST_COLUMNS + TRACKER_REQUEST_COLUMNS if self.adviser_policy == "tracker_lot_milp" else REQUEST_COLUMNS
+        if self.adviser_policy in {"forecast_only", "forecast_soc"}:
+            columns += ("adviser_policy", "forecast_pv_mw", "projected_start_mwh", "reference_soc_mwh", "soc_adjustment_mwh")
         pd.DataFrame(self.requests, columns=columns).to_csv(destination / "csv/xbid_requests.csv", index=False)
         pd.DataFrame(self.provisional_rows, columns=PROVISIONAL_COLUMNS).to_csv(
             destination / "csv/xbid_provisional_ida3.csv", index=False)

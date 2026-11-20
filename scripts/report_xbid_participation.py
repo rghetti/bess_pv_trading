@@ -68,7 +68,7 @@ def phase_start(cutoff, delivery):
     return opening
 
 
-def check_source_fills(fills, database):
+def check_source_fills(fills, database, liquidity_fraction=1.0):
     """Rebuild eligibility and single-use budgets from the pinned GME accepted rows."""
     if fills.empty:
         return
@@ -111,7 +111,7 @@ def check_source_fills(fills, database):
                     PARTITION BY product,event,price,side,mw,offer
                     ORDER BY multiplicity DESC,source)=1
             ), side_capacity AS (
-                SELECT product,event,price,side,sum(mw*multiplicity*0.25) AS capacity
+                SELECT product,event,price,side,sum(floor(round(mw*10)*?) * multiplicity * 0.025) AS capacity
                 FROM canonical GROUP BY ALL
             ), max_capacity AS (
                 SELECT product,event,price,max(capacity) AS group_cap FROM side_capacity GROUP BY ALL
@@ -119,7 +119,7 @@ def check_source_fills(fills, database):
             SELECT f.*, c.multiplicity, b.group_cap FROM legs f
             LEFT JOIN canonical c USING (product,event,price,side,mw,offer,source)
             LEFT JOIN max_capacity b USING (product,event,price)
-            """).df()
+            """, [liquidity_fraction]).df()
     check(sources.occurrence.between(1, sources.multiplicity), "Fill not present at that historical occurrence")
     indexes = ["product", "event", "price"]
     budgets = sources.groupby(indexes).group_cap.first()
@@ -127,7 +127,7 @@ def check_source_fills(fills, database):
     close(filled_groups.capacity.min(), budgets, "Wrong mirror-group budget")
     close(filled_groups.capacity.max(), budgets, "Inconsistent mirror-group budget")
     check(filled_groups.volume.sum().le(budgets + 1e-8), "Mirror-group budget exceeded")
-    original = np.floor(legs.mw * 10 + 1e-8) * LOT_MWH
+    original = np.floor(np.rint(legs.mw * 10) * liquidity_fraction) * LOT_MWH
     close(fills.row_capacity_mwh, original, "Wrong historical XBID row capacity")
     check(fills.signed_mwh.abs().le(original + 1e-8), "Simulated fill exceeds original row budget")
     close(fills.cashflow_eur, fills.signed_mwh * fills.price_eur_per_mwh, "XBID gross cash mismatch")

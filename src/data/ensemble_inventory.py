@@ -15,6 +15,15 @@ import numpy as np
 import pandas as pd
 
 
+def ensemble_weather_view(dataset):
+    """Expose the ensemble weather namespace from either a standalone or mixed Zarr."""
+    if "ens_member" not in dataset.dims:
+        return dataset
+    names = [name for name in dataset.variables if name.startswith("ens_")]
+    weather = dataset[names]
+    return weather.rename({name: name.removeprefix("ens_") for name in names})
+
+
 def _utc_coordinate(values, name):
     """Stored Zarr clock coordinates follow the project's explicit UTC convention."""
     result = pd.DatetimeIndex(values)
@@ -44,6 +53,7 @@ def _inspect_archive(path):
 
     metadata_sha256 = _metadata_checksum(path)
     with xr.open_zarr(path, consolidated=True, chunks=None, decode_timedelta=True) as dataset:
+        dataset = ensemble_weather_view(dataset)
         required = {"farm_id", "cycle_time", "lead_time", "member"}
         if not required.issubset(dataset.coords):
             raise ValueError(f"Ensemble archive {path} lacks required coordinates: {sorted(required - set(dataset.coords))}")

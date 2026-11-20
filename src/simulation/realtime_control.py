@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import numpy as np
 import pandas as pd
@@ -56,6 +56,10 @@ class RealtimeControl:
             raise ValueError("linear_soh is not yet supported by real-time MPC; use the grid-tracking controller")
         self.replay = replay
         self.settings = MpcSettings.from_config(replay.config)
+        self.reference = replay.config.get("benchmark_policy", {}).get("controller")
+        self.control_plant = replay.plant
+        if replay.plant.battery.daily_cycle_limit_scope == "auction_only":
+            self.control_plant = replace(replay.plant, battery=replace(replay.plant.battery, daily_cycle_limit_efc=None))
         self.state = MpcControllerState()
         self.horizon_history_mode = validate_mpc_history_settings(replay.config)
         self.history_archives = []
@@ -89,6 +93,18 @@ class RealtimeControl:
                             provisional_ida3_total_mwh=float(provisional.sum()))
         return submitted, provisional, evidence
 
+    def _issue_tracker(self, product, cutoff, pv, provenance, commands, target, diagnostic=None):
+        """Freeze forecast-based charge, discharge and PV utilization before delivery."""
+        replay = self.replay
+        i = replay.index[product]
+        _, result = execute_interval(state=replay.state, start=replay.grid.starts[i], end=replay.grid.ends[i],
+            pv_ac_mw=pv, requested_charge_mw=commands[0], requested_discharge_mw=commands[1],
+            requested_curtailment_mw=commands[2], plant=replay.plant, degradation_settings=replay.aging,
+            dispatch_policy="track_committed_grid", grid_target_mw=target)
+        fraction = result["pv_injection_mw"] / pv if pv else 1.0
+        action = MpcAction(product, cutoff.isoformat(), result["charge_mw"], result["discharge_mw"], fraction)
+        self._pending(action, {**provenance, "pv_ac_forecast_mw": pv}, None, diagnostic)
+
     def issue(self, index, cutoff):
         """Solve with the selected current-PV information and issue only its first action."""
         replay = self.replay
@@ -97,21 +113,15 @@ class RealtimeControl:
         daily = replay.daily[day]
         local = index - replay.day_offsets[day]
         grid = DeliveryGrid(daily["grid"].interval_ids[local:], daily["grid"].starts[local:], daily["grid"].ends[local:])
+        if self.reference == "rt1":
+            grid = DeliveryGrid(grid.interval_ids[:1], grid.starts[:1], grid.ends[:1])
         deterministic, provenance = self.forecast(cutoff, pd.DatetimeIndex(grid.starts), "realtime_mpc")
         if replay.aging.mode == "naumann_lfp":
             provenance["battery_health_observed_at_cutoff"] = asdict(replay.state.battery_health)
         commands, detail, _, target = replay._commands(product)
         # The optional information-matched tracker uses forecast feedback once, at issuance.
         if replay.dispatch_policy == CAUSAL_TRACKER:
-            _, forecast_action = execute_interval(state=replay.state, start=grid.starts[0], end=grid.ends[0],
-                pv_ac_mw=float(deterministic[0]), requested_charge_mw=commands[0],
-                requested_discharge_mw=commands[1], requested_curtailment_mw=commands[2],
-                plant=replay.plant, degradation_settings=replay.aging,
-                dispatch_policy="track_committed_grid", grid_target_mw=target)
-            fraction = (forecast_action["pv_injection_mw"] / deterministic[0]) if deterministic[0] else 1.0
-            action = MpcAction(product, cutoff.isoformat(), forecast_action["charge_mw"],
-                               forecast_action["discharge_mw"], float(fraction))
-            self._pending(action, {**provenance, "pv_ac_forecast_mw": float(deterministic[0])}, None, None)
+            self._issue_tracker(product, cutoff, float(deterministic[0]), provenance, commands, target)
             return
         values, ids = deterministic[None, :], ("deterministic",)
         if replay.dispatch_policy.startswith("ensemble_mpc"):
@@ -122,6 +132,8 @@ class RealtimeControl:
             weather_ids = tuple(f"weather_{member}" for member in members)
             values = np.vstack((values, weather)) if self.settings.ensemble_include_deterministic_member else weather
             ids = ids + weather_ids if self.settings.ensemble_include_deterministic_member else weather_ids
+            if self.reference == "ensemble_mean":
+                values, ids = weather.mean(axis=0, keepdims=True), ("weather_mean",)
             provenance.update(ensemble_vintage_utc=info["forecast_vintage_utc"],
                               ensemble_available_at_utc=info["available_at_utc"])
         weights = self.settings.scenario_weights if replay.dispatch_policy.startswith("ensemble_mpc") else None
@@ -165,7 +177,10 @@ class RealtimeControl:
         if day != replay.days[-1]:
             target_soc = None
         minimum_mwh = replay.prepared["terminal_minimum_energy_mwh"] if minimum_soc is None else None
-        inputs = MpcInput(cutoff, grid, replay.plant, replay.state,
+        if self.reference == "rt1" and grid.ends[-1] != daily["grid"].ends[-1]:
+            # The myopic law never moves a midnight constraint onto the current quarter.
+            target_mwh = minimum_mwh = target_soc = minimum_soc = None
+        inputs = MpcInput(cutoff, grid, self.control_plant, replay.state,
             commitments, values, ids, probabilities,
             replay.aging, policy=replay.dispatch_policy, settings=self.settings,
             import_fee_eur_per_mwh=replay.trading["grid_import_fee_eur_per_mwh"],
@@ -190,6 +205,12 @@ class RealtimeControl:
             replay.progress(f"MPC {replay.dispatch_policy}: {cutoff.isoformat()}; "
                 f"{len(grid.interval_ids)} intervals, {len(ids)} scenarios; {result.status}; "
                 f"Gurobi {diagnostic.get('runtime_seconds', 0):.3f}s")
+        if result.plan is None and replay.config.get("benchmark_policy"):
+            reason = diagnostic.get("failure_reason", result.status)
+            self._issue_tracker(product, cutoff, float(deterministic[0]),
+                {**provenance, "mpc_fallback": True, "fallback_reason": reason}, commands, target, diagnostic)
+            self.state.latest_plan = {}
+            return
         if result.plan is None:
             replay.pending[product] = {"commands": commands, "detail": {**detail,
                 "mpc_fallback": True, "mpc_failure_reason": diagnostic.get("failure_reason", result.status),

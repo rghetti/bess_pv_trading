@@ -148,7 +148,8 @@ def save_mpc_outputs(config, destination, dispatch, state, projections, *, histo
         mpc_current_pv_information=MpcSettings.from_config(config).current_pv_information,
         current_interval_pv_access_is_retrospective=matched_current_pv,
         tracking_information_advantage=config["execution"]["dispatch_policy"] == "track_committed_grid" and not matched_current_pv,
-        fallback_information_advantage=any(row.get("fallback_applied") for row in solves) and not matched_current_pv)
+        fallback_information_advantage=any(row.get("fallback_applied") for row in solves)
+            and not matched_current_pv and not config.get("benchmark_policy"))
     outputs = [("mpc_actions", actions), ("mpc_solves", solves), ("controller_daily_kpis", daily)]
     if validate_mpc_history_settings(config) == "memory":
         outputs.extend([("mpc_plans", plans), ("mpc_scenarios", scenarios)])

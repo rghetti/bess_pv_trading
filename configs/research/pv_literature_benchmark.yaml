@@ -1,0 +1,16 @@
+# Study design. Load the existing July asset, costs, model and market specification per farm.
+include: ../standard.yaml
+literature_benchmark:
+  replay_config: xbid_multifarm_k25.yaml
+  ensemble_archive: ../PER_RICCARDO/20261110_pv_farms_timeseries_20260101_20260930_ifs_ens.zarr
+  archived_july_daily: docs/results/xbid_farm910_july_2026_all_day_6000efc/daily_metrics.csv
+  pilot: {farms: [910], start: '2026-07-01', end: '2026-07-31'}
+  historical: {farms: [1, 345, 901, 910], start: '2026-05-02', end: '2026-08-17'}
+  workers: 2
+  solver_threads: 2
+  ensemble_members: 50
+  auction_residual_penalty_eur_per_mwh: 500
+  liquidity_stress_fraction: 0.5
+  sensitivity_advisers: [forecast_soc, dispatch_residual]
+  bootstrap: {block_days: 7, samples: 2000, seed: 2026, confidence: 0.95}
+  reconciliation_tolerance: {net_profit_eur: 1.0, abs_imbalance_mwh: 0.02, curtailment_mwh: 0.02, filled_mwh: 0.001}

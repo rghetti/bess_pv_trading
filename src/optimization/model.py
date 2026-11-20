@@ -369,7 +369,8 @@ def _degradation(model: Any, inputs: OptimizationInput, variables: dict[str, Any
 
 
 def build_model(inputs: OptimizationInput, *, reduce_exact_pv_scenarios: bool = True,
-                continuous_imbalance: bool = False) -> BuiltModel:
+                continuous_imbalance: bool = False, auction_policy: str = "integrated",
+                balance_expected_delivery: bool = False) -> BuiltModel:
     """Build one stochastic program; no data reads, fitting or plotting occur here."""
     started = perf_counter()
     if continuous_imbalance:
@@ -387,7 +388,11 @@ def build_model(inputs: OptimizationInput, *, reduce_exact_pv_scenarios: bool = 
     except Exception as error:
         raise SolverUnavailableError(f"Gurobi environment/license unavailable: {error}") from error
     variables = _physical(model, inputs, gp)
-    commercial = _trading(model, inputs, gp)
+    if auction_policy == "integrated":
+        commercial = _trading(model, inputs, gp)
+    else:
+        from .reference_auctions import reference_trading
+        commercial = reference_trading(model, inputs, gp, auction_policy)
     variables.update({key: component for key, component in commercial.items() if key != "auction_revenue"})
     variables["product_resolution_constraints"] = _product_resolution_equalities(model, inputs, variables)
     # Contracts must be backed by planned net AC energy when this policy is
@@ -403,6 +408,14 @@ def build_model(inputs: OptimizationInput, *, reduce_exact_pv_scenarios: bool = 
                 model.addConstr(gp.quicksum(variables["grid"][s, t] * inputs.grid.delta_hours[t]
                     - variables["positions"][s, t] for t in group) == 0,
                     name=f"planned_delivery_balance[s{s},g{group_index}]")
+    if balance_expected_delivery:
+        # Expected nominations must have physical backing. Individual weather
+        # outcomes can still settle short or long. Closed positions are immutable.
+        weights = inputs.scenarios.probabilities
+        for t, duration in enumerate(inputs.grid.delta_hours):
+            if any(mask[t] for mask in inputs.auction_eligibility.values()):
+                model.addConstr(gp.quicksum(float(w)*(variables["grid"][s, t]*duration-variables["positions"][s, t])
+                    for s, w in enumerate(weights)) == 0, name=f"expected_delivery_balance[{t}]")
     settlement = _settlement(model, inputs, variables, gp, continuous_imbalance=continuous_imbalance)
     variables.update({key: settlement[key] for key in ("imbalance_positive", "imbalance_negative", "imbalance_sign")})
     components = {"auction_revenue": commercial["auction_revenue"], "imbalance_cashflow": settlement["imbalance_cashflow"], "imbalance_penalty": settlement["imbalance_penalty"], "battery_degradation_cost": _degradation(model, inputs, variables, gp), "other_costs": settlement["other_costs"],
