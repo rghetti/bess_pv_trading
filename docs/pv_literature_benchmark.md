@@ -40,7 +40,15 @@ python scripts/run_pv_benchmark.py run --scope pilot
 python scripts/run_pv_benchmark.py run --scope historical
 ```
 
-Preflight reads source data and writes a receipt under `outputs/pv_literature_benchmark/<scope>/`. Each run uses at most two simultaneous trajectories with two solver threads each. The pilot has 59 trajectories including the eight archival cases. The main study requires the matching completed pilot and reconciled archive. A licensed Gurobi solver, space for checkpoints and daily MPC horizon partitions, and both releases of weather are needed. Use `--resume` with the same scope and output after interruption. `report --scope historical` rebuilds the tables from audited daily results.
+Preflight reads source data and writes a receipt under `outputs/pv_literature_benchmark/<scope>/`. The commands above use two workers within one farm and two solver threads per trajectory. The pilot has 59 trajectories including the eight archival cases. The main study requires the matching completed pilot and reconciled archive. A licensed Gurobi solver, space for checkpoints and daily MPC horizon partitions, and both releases of weather are needed. Use `--resume` with the same scope and output after interruption. `report --scope historical` rebuilds the tables from audited daily results.
+
+To continue the historical run with 12 workers across farms and strategies, use the following command once the previous coordinator has released the study lock. For a fresh historical run after the pilot, omit `--resume`.
+
+```bash
+python -u scripts/run_pv_benchmark_parallel.py --resume --workers 12
+```
+
+The worker limit covers both input preparation and trajectory replays. Each replay uses two solver threads and processes its 108 days in order, carrying battery energy and accumulated fees forward. Point-input preparation unlocks the independent strategies for that farm. Fixed-book runs also wait for its audited source submissions, and ensemble cases wait for its verified ensemble cache. The launcher checks the original data and code fingerprints, validates completed audit receipts and resumes partial trajectories at their last saved checkpoint. `historical/parallel_execution.json` records the host, worker limit and active tasks. `historical/report/audit.json` records completion of the full comparison.
 
 The report directory contains daily and monthly cash components, profit and operating metrics by farm and seed, seed-averaged policy totals, and paired policy contrasts. The main scale is €/MW of installed PV AC per day. Absolute profit, €/MWh of realized PV, imbalance and curtailment as percentages of realized PV, filled volume, final SOC energy, daily downside and synthetic-PV attribution remain available. The terminal inventory sensitivity marks the change in deliverable energy at the same farm's final-day average DA price.
 
