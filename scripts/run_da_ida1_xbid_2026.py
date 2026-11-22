@@ -38,6 +38,10 @@ POLICIES = {
     "rolling_intrinsic": "rolling_intrinsic_dp",
     "pv_reservation": "forecast_reservation",
 }
+COMPARISONS = {
+    "auction_only": ("k25", "rolling_intrinsic", "pv_reservation"),
+    "k25": ("rolling_intrinsic", "pv_reservation"),
+}
 
 
 def progress(label, log):
@@ -174,12 +178,10 @@ def report(output, results):
         for policy in runs.policy:
             path = output / f"farm_{farm}" / "runs" / policy / "csv/daily_kpis.csv"
             daily[policy] = pd.read_csv(path, index_col="delivery_day")
-        for base_policy in ("auction_only", "k25"):
+        for base_policy, challengers in COMPARISONS.items():
             if base_policy not in daily:
                 continue
-            for row in runs.loc[~runs.policy.eq(base_policy)].itertuples():
-                if base_policy == "k25" and row.policy == "auction_only":
-                    continue
+            for row in runs.loc[runs.policy.isin(challengers)].itertuples():
                 base = runs.loc[runs.policy.eq(base_policy), columns].iloc[0]
                 pairs.append({"farm": farm, "policy": row.policy, "reference": base_policy,
                               **{f"delta_{name}": getattr(row, name) - base[name] for name in columns}})
@@ -196,6 +198,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "configs/research/da_ida1_xbid_2026.yaml")
     parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--reference-root", type=Path,
+        help="Audited quantity-only annual control directory in the XBID assets checkout")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--farms", nargs="+", type=int, default=FARMS, choices=FARMS)
     parser.add_argument("--policies", nargs="+", default=tuple(POLICIES), choices=tuple(POLICIES))
@@ -215,6 +219,9 @@ def main():
     config = next(iter(configs.values()))
     paths = config["continuous_optimization"]
     first, last = map(date.fromisoformat, (paths["start_date"], paths["end_date"]))
+    full_comparison = (not args.prepare_only and set(args.farms) == set(FARMS)
+                       and set(args.policies) == set(POLICIES)
+                       and args.start_date is None and args.end_date is None)
     with batch_lock(output):
         days = check_coverage(configs, first, last)
         source = {**pinned_price_sources(config),
@@ -227,10 +234,21 @@ def main():
         if not args.prepare_only:
             path = output / "replay_code.json"
             sha = source_sha256()
-            code = {"source_sha256": sha, "launcher_sha256": file_sha256(Path(__file__))}
+            code = {"source_sha256": sha, "launcher_sha256": file_sha256(Path(__file__)),
+                "reporter_sha256": file_sha256(Path(__file__).with_name("report_da_ida1_xbid_2026.py"))}
             if path.exists() and json.loads(path.read_text()) != code:
                 raise ValueError("The replay source has changed since launch. Use a fresh output directory")
             _atomic_json(path, code)
+        if full_comparison:
+            from report_da_ida1_xbid_2026 import pin_reference_archives
+
+            reference_root = args.reference_root or (
+                args.data_root.resolve().parent / "bess_pv_trading_xbid_assets/outputs/xbid_multifarm/annual_k25_pv_poi")
+            reference = pin_reference_archives(reference_root.resolve(), args.farms)
+            reference_path = output / "original_reference.json"
+            if reference_path.exists() and json.loads(reference_path.read_text()) != reference:
+                raise ValueError("Original quantity-only comparison archives changed")
+            _atomic_json(reference_path, reference)
         pool = ProcessPoolExecutor(max_workers=args.workers, mp_context=get_context("spawn"),
                                    initializer=initialize_worker)
         try:
@@ -256,10 +274,18 @@ def main():
                         print(f"[farm_{farm}/{policy}] FAILED: {err}", flush=True)
                     if results:
                         report(output, results)
+                if not errors and full_comparison:
+                    from report_da_ida1_xbid_2026 import write_report
+
+                    try:
+                        write_report(output, plan, results, reference)
+                    except Exception as err:
+                        errors["review"] = str(err)
+                        print(f"Final review failed: {err}", flush=True)
                 _atomic_json(output / "study.json", {**plan, "status": "failed" if errors else "complete",
                     "completed": len(results), "errors": errors})
                 if errors:
-                    raise RuntimeError(f"{len(errors)} trajectories failed; see study.json and run logs")
+                    raise RuntimeError(f"{len(errors)} trajectories or reports failed; see study.json and logs")
         except KeyboardInterrupt:
             stop_workers(pool)
             raise
