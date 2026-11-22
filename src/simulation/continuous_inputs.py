@@ -688,6 +688,15 @@ def prepare_continuous_inputs(config: dict[str, Any], progress: Callable[[str], 
         xbid = config.get("xbid", {})
         if uses_realtime_control(config) or xbid.get("enabled", False):
             day_starts = _utc_index(grid.starts)
+            next_day_last_product = None
+            if xbid.get("enabled") and xbid.get("preflight_all_open_products"):
+                from .xbid_market import market_phase
+
+                next_midnight = pd.Timestamp(grid.ends[-1]).tz_convert(calendar.timezone)
+                following_midnight = next_midnight + pd.DateOffset(days=1)
+                next_index = full_starts.searchsorted(following_midnight, side="left") - 1
+                if full_starts[next_index] >= next_midnight:
+                    next_day_last_product = full_starts[next_index]
             for index, cutoff in enumerate(day_starts):
                 key = cutoff.isoformat()
                 starts = day_starts[index:]
@@ -696,6 +705,8 @@ def prepare_continuous_inputs(config: dict[str, Any], progress: Callable[[str], 
                     stop = cutoff + pd.Timedelta(minutes=xbid["horizon_minutes"])
                     if xbid.get("planning_horizon_policy") != "trading_window" or uses_realtime_control(config):
                         stop = max(starts[-1], stop)
+                    if next_day_last_product is not None and market_phase(cutoff, next_day_last_product) is not None:
+                        stop = max(stop, next_day_last_product)
                     last_index = full_starts.searchsorted(stop, side="right")
                     starts = full_starts[full_starts.searchsorted(cutoff):last_index]
                 if config.get("realtime_mpc", {}).get("terminal_inventory_mode") == "piecewise_linear":
@@ -716,19 +727,34 @@ def prepare_continuous_inputs(config: dict[str, Any], progress: Callable[[str], 
         uses_realtime_control(config) or extended_horizon or require_replacement)
     if show_forecast_progress:
         progress(f"Daily input checks complete; preflighting {forecast_request_count} forecast cutoffs")
+    freeze_from = settings.get("weather_archive_tail_freeze_from")
+    freeze_cutoff = settings.get("weather_archive_tail_source_cutoff")
+    if (freeze_from is None) != (freeze_cutoff is None):
+        raise ValueError("Weather archive tail requires both the first affected cutoff and an earlier source cutoff")
+    if freeze_from is not None:
+        freeze_from, freeze_cutoff = pd.Timestamp(freeze_from), pd.Timestamp(freeze_cutoff)
+        if freeze_from.tzinfo is None or freeze_cutoff.tzinfo is None or freeze_cutoff >= freeze_from:
+            raise ValueError("Weather archive tail source cutoff must be timezone-aware and precede the affected cutoffs")
     with _forecast_preflight_session(config, calendar) as forecast_reader:
         for request_index, (key, starts) in enumerate(sorted(forecast_requests.items()), start=1):
             initial = initial_requests.get(key)
+            cutoff = pd.Timestamp(key)
+            frozen = freeze_from is not None and cutoff >= freeze_from
+            weather_cutoff = freeze_cutoff if frozen else cutoff
             try:
-                bundle = (initial[1] if initial is not None and starts.equals(initial[0]) else
-                          _load_pv_forecast(config, calendar, pd.Timestamp(key), starts))
+                bundle = (initial[1] if not frozen and initial is not None and starts.equals(initial[0]) else
+                          _load_pv_forecast(config, calendar, weather_cutoff, starts))
                 if (_reviewed_issue_hours(config, replacement_evidence) is not None
                         and (pd.Timestamp(replacement_evidence["available_at_utc"]) <= pd.Timestamp(key)
                             or config["pv"]["forecast_replacement"].get("allow_retrospective_artifacts", False))
                         and bundle.provenance.get("reviewed_hpo_model") != replacement_evidence["model"]):
-                    bundle = _issue_context_prediction(config, calendar, pd.Timestamp(key), bundle,
+                    bundle = _issue_context_prediction(config, calendar, weather_cutoff, bundle,
                         replacement_evidence, issue_cache)
-                forecasts.add(pd.Timestamp(key), starts, bundle)
+                if frozen:
+                    bundle = replace(bundle, provenance={**bundle.provenance,
+                        "weather_archive_tail_source_cutoff": freeze_cutoff.isoformat(),
+                        "weather_archive_tail_freeze_from": freeze_from.isoformat()})
+                forecasts.add(cutoff, starts, bundle)
             except (ValueError, RuntimeError) as error:
                 raise ValueError(f"Continuous weather preflight at {key}: {error}") from error
             progress_interval = 10 if extended_horizon or require_replacement else 100

@@ -126,6 +126,8 @@ class XbidMarket:
                 (integer_lots < 1).any() or not np.allclose(quantity * 10, integer_lots, rtol=0, atol=1e-7)):
             raise ValueError("Invalid XBID award price or 0.1 MW quantity")
         self.seed = seed
+        self.price_priority = False
+        self.linear_depth_decay = False
         self.first_day, self.last_day = first, last
         # The sorted economic rows and duplicate counts determine stable content and row identities.
         data_sha = hashlib.sha256(pd.util.hash_pandas_object(records, index=False).values.tobytes()).hexdigest()
@@ -171,6 +173,8 @@ class XbidMarket:
         self.__dict__.update(state)
         self._original_lots = state.get("_original_lots", self._lots)
         self._original_group_lots = state.get("_original_group_lots", self._group_lots)
+        self.price_priority = state.get("price_priority", False)
+        self.linear_depth_decay = state.get("linear_depth_decay", False)
 
     def fork(self, *, seed=None, liquidity_fraction=None):
         """Start independent consumption with the same depth unless a new fraction is supplied."""
@@ -194,7 +198,35 @@ class XbidMarket:
         other.fingerprint = _digest(identity)
         other.provenance = {**self.provenance, "fingerprint": other.fingerprint, "seed": other.seed,
                             "liquidity_fraction": liquidity_fraction}
+        other.configure_execution(price_priority=self.price_priority, linear_depth_decay=self.linear_depth_decay)
         return other
+
+    def configure_execution(self, *, price_priority=False, linear_depth_decay=False):
+        """Set the execution rule on an unused pool and bind its checkpoint identity."""
+        if self._retired:
+            raise ValueError("Cannot change execution policy mid-replay")
+        identity = [PROXY_VERSION, str(self.first_day), str(self.last_day), self.seed,
+                    self.provenance["records_sha256"]]
+        fraction = self.provenance.get("liquidity_fraction", 1.0)
+        if fraction != 1:
+            identity.append(fraction)
+        self.fingerprint = _digest(identity)
+        if price_priority or linear_depth_decay:
+            self.fingerprint = _digest([self.fingerprint, price_priority, linear_depth_decay])
+        execution = ("best price, oldest first on ties" if price_priority
+                     else "uniform permutation of prior opposite-side award legs")
+        self.provenance = {**self.provenance, "fingerprint": self.fingerprint,
+            "execution": execution + ", full selected leg retired", "linear_depth_decay": linear_depth_decay}
+        self.price_priority = price_priority
+        self.linear_depth_decay = linear_depth_decay
+
+    def _visible_lots(self, indices, cutoff):
+        lots = self._lots[indices]
+        if self.linear_depth_decay:
+            hour_us = HOUR.value // 1000
+            age_us = cutoff.value // 1000 - self._events[indices]
+            lots = lots * np.maximum(0, hour_us - age_us) // hour_us
+        return lots
 
     def checkpoint(self):
         return {"fingerprint": self.fingerprint, "retired_indices": sorted(self._retired)}
@@ -244,20 +276,53 @@ class XbidMarket:
 
     def available_lots(self, cutoff, product_start, side):
         """Return remaining whole lots for this farm side before selecting any award legs."""
-        indices, _ = self._candidates(_utc(cutoff), _utc(product_start), side)
-        return int(self._lots[indices].sum())
+        at = _utc(cutoff)
+        indices, _ = self._candidates(at, _utc(product_start), side)
+        return int(self._visible_lots(indices, at).sum())
 
     def available_mwh(self, cutoff, product_start, side):
         return self.available_lots(cutoff, product_start, side) * LOT_MWH
 
     def available_depth_and_price(self, cutoff, product_start, side):
         """Return eligible MWh and lot-weighted price without consuming historical legs."""
-        indices, _ = self._candidates(_utc(cutoff), _utc(product_start), side)
-        lots = self._lots[indices]
+        at = _utc(cutoff)
+        indices, _ = self._candidates(at, _utc(product_start), side)
+        lots = self._visible_lots(indices, at)
         volume = lots.sum() * LOT_MWH
         return volume, float(np.average(self._prices[indices], weights=lots)) if volume else 0.0
 
-    def match(self, cutoff, product_start, signed_mwh):
+    def _execution_order(self, at, start, side, eligible):
+        sign = 1 if side == "sell" else -1
+        if self.price_priority:
+            return sorted(eligible, key=lambda i: (-sign * self._prices[i], self._events[i], i))
+        draw_key = _digest([self.seed, at.value, start.value, side])
+        rng = np.random.Generator(np.random.PCG64(int(draw_key[:32], 16)))
+        return [eligible[i] for i in rng.permutation(len(eligible))]
+
+    def price_ladder(self, cutoff, product_start, side, *, max_lots=None):
+        """Read executable proxy prices and lots in matching order without taking liquidity."""
+        if max_lots is not None and max_lots <= 0:
+            return ()
+        at, start = _utc(cutoff), _utc(product_start)
+        eligible, _ = self._candidates(at, start, side)
+        ordered = self._execution_order(at, start, side, eligible)
+        ladder = []
+        for index, depth in zip(ordered, self._visible_lots(ordered, at)):
+            if not depth:
+                continue
+            lots = int(depth if max_lots is None else min(depth, max_lots))
+            price = float(self._prices[index])
+            if ladder and ladder[-1][0] == price:
+                ladder[-1] = (price, ladder[-1][1] + lots)
+            else:
+                ladder.append((price, lots))
+            if max_lots is not None:
+                max_lots -= lots
+                if not max_lots:
+                    break
+        return tuple(ladder)
+
+    def match(self, cutoff, product_start, signed_mwh, *, reservation_price=None):
         """Positive sales consume prior buy-side awards. Return one row per fill."""
         requested_lots = round(abs(quantize_mwh(signed_mwh)) / LOT_MWH)
         if not requested_lots:
@@ -268,16 +333,19 @@ class XbidMarket:
         if not eligible:
             return []
         phase, opening, earliest = session
-        draw_key = _digest([self.seed, at.value, start.value, side])
-        rng = np.random.Generator(np.random.PCG64(int(draw_key[:32], 16)))
         sign = 1 if signed_mwh > 0 else -1
+        if reservation_price is not None:
+            if not math.isfinite(reservation_price):
+                raise ValueError("Invalid XBID reservation price")
+            eligible = [i for i in eligible if sign * (self._prices[i] - reservation_price) >= 0]
+        ordered = self._execution_order(at, start, side, eligible)
         remaining = requested_lots
         fills = []
-        for permutation_index in rng.permutation(len(eligible)):
-            i = eligible[permutation_index]
+        for i, depth in zip(ordered, self._visible_lots(ordered, at)):
+            if not depth:
+                continue
             group = int(self._groups[i])
-            lots = int(self._lots[i])
-            taken = min(remaining, lots)
+            taken = min(remaining, int(depth))
             signed = sign * taken * LOT_MWH
             price = float(self._prices[i])
             event = pd.Timestamp(int(self._events[i]), unit="us", tz="UTC").as_unit("ns")
@@ -291,7 +359,7 @@ class XbidMarket:
                 "offer_id": offer_id, "decision_time_utc": at.isoformat(), "product_start_utc": start.isoformat(),
                 "event_time_utc": event.isoformat(), "historical_side": award_side, "phase": phase,
                 "phase_open_utc": opening.isoformat(), "window_start_utc": earliest.isoformat(),
-                "awarded_quantity_mw": int(self._original_lots[i]) / 10, "row_capacity_mwh": lots * LOT_MWH,
+                "awarded_quantity_mw": int(self._original_lots[i]) / 10, "row_capacity_mwh": int(depth) * LOT_MWH,
                 "group_capacity_mwh": int(self._group_lots[group]) * LOT_MWH,
                 "signed_mwh": signed, "price_eur_per_mwh": price, "cashflow_eur": signed * price,
             })

@@ -11,7 +11,7 @@ import pandas as pd
 from run_chronos_soh_participation import audit_case
 
 
-def audit_arm(folder):
+def audit_arm(folder, *, skipped_auctions=None):
     """Reconcile cash, cleared offers, signed positions and physical limits."""
     config = json.loads((folder / "json/study_config.json").read_text())
     manifest = json.loads((folder / "json/manifest.json").read_text())
@@ -38,9 +38,10 @@ def audit_arm(folder):
         offers = json.loads((folder / "json/auction_offers.json").read_text())
         stepped = steps.get("stepped_auctions", auctions)
         for day in daily.delivery_day:
-            if set(offers[day]) != set(stepped):
+            expected = set(stepped) - set((skipped_auctions or {}).get(day, ()))
+            if set(offers.get(day, {})) != expected:
                 raise ValueError(f"Missing submitted curve on {day}")
-            for gate in stepped:
+            for gate in sorted(expected):
                 booked = trades.loc[trades.delivery_day.eq(day) & trades.auction.eq(gate)].set_index("interval_id")
                 reconstructed = pd.Series(0., index=booked.index)
                 for order in offers[day][gate]:

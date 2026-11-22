@@ -79,6 +79,21 @@ def test_partial_retires_entire_record_and_rounds_down(tmp_path):
     assert pool.match(rome("2026-07-01 13:45"), p, .1) == []
 
 
+def test_price_ladder_matches_best_price_age_decay_and_reservation(tmp_path):
+    pool = make_pool(tmp_path)
+    pool.configure_execution(price_priority=True, linear_depth_decay=True)
+    cutoff, product = rome("2026-07-01 11:45"), rome("2026-07-01 14:15")
+    assert pool.price_ladder(cutoff, product, "sell") == ((100.0, 7), (42.0, 7), (-10.0, 6))
+    copy = pool.fork()
+    copy.configure_execution(price_priority=True, linear_depth_decay=True)
+    assert copy.fingerprint == pool.fingerprint
+    assert pool.price_ladder(cutoff, product, "sell", max_lots=9) == ((100.0, 7), (42.0, 2))
+    fills = pool.match(cutoff, product, 0.3, reservation_price=45.0)
+    assert [fill["price_eur_per_mwh"] for fill in fills] == [100.0]
+    assert fills[0]["signed_mwh"] == pytest.approx(0.175)
+    assert pool.price_ladder(cutoff, product, "sell") == ((42.0, 7), (-10.0, 6))
+
+
 def test_checkpoint_and_seeded_fork(tmp_path):
     pool = make_pool(tmp_path)
     t, p = rome("2026-07-01 12:00"), rome("2026-07-01 14:15")

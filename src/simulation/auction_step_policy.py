@@ -13,17 +13,35 @@ from .da_contingent_replay import da_bid_settings, _auction_price_pv_tree
 from .xbid_market import XbidMarket, market_phase
 
 
+def _price_bounds(settings, auction, day):
+    bounds = settings["price_bounds"][auction]
+    for effective, overrides in sorted(settings.get("delivery_price_bounds", {}).items()):
+        if day >= effective and auction in overrides:
+            bounds = overrides[auction]
+    return bounds
+
+
 def prepare_curves(config, prepared):
     """Fit each own-gate temporal kernel on complete, previously published curves."""
     settings = config["auction_steps"]
     root = Path(config["_project_root"]) / settings["calibration_root"]
     provider = prepared["energy_price_provider"]
-    first_day = prepared["days_data"][prepared["days"][0]]
     fits = {}
     start = settings.get("calibration_start", "2025-10-01")
-    for gate in first_day["schedule"]:
-        name = gate.auction
-        variants = {r["variant"] for r in provider.provenance["metadata"]["inventories"]
+    gates = {}
+    for daily in prepared["days_data"].values():
+        for gate in daily["schedule"]:
+            gates.setdefault(gate.auction, gate)
+    metadata = provider.provenance["metadata"]
+    inventories = metadata.get("inventories")
+    if inventories is None:
+        inventories = metadata["prefix_metadata"]["inventories"]
+    scenario_auctions = settings.get("scenario_auctions", gates)
+    for name in scenario_auctions:
+        if name not in gates:
+            continue
+        gate = gates[name]
+        variants = {r["variant"] for r in inventories
             if r["gate"] == r["target"] == name}
         if len(variants) != 1:
             raise ValueError(f"Ambiguous own-gate calibration for {name}")
@@ -50,8 +68,10 @@ def prepare_curves(config, prepared):
     for day, daily in prepared["days_data"].items():
         daily["step_laws"] = {}
         for gate in daily["schedule"]:
+            if gate.auction not in fits:
+                continue
             starts = pd.DatetimeIndex(daily["grid"].starts)[list(gate.eligible_intervals)]
-            floor, cap = settings["price_bounds"][gate.auction]
+            floor, cap = _price_bounds(settings, gate.auction, day)
             daily["step_laws"][gate.auction] = build_da_price_paths(provider, gate.submission_at, starts,
                 fits[gate.auction], auction=gate.auction, pairs=settings["pairs"], floor=floor, cap=cap,
                 seed=settings["seed"] + pd.Timestamp(day).toordinal())
@@ -96,6 +116,8 @@ def auction_inputs(inputs, config, daily, gate, profile):
     """Branch at publication, keeping all offers common until the market clears."""
     settings = config["auction_steps"]
     name = gate.auction
+    if name not in daily["step_laws"]:
+        return inputs
     law = daily["step_laws"][name]
     remaining = [event for event in daily["schedule"] if event.submission_at >= gate.submission_at]
     if len(inputs.scenarios.scenario_ids) != 1:
@@ -107,7 +129,8 @@ def auction_inputs(inputs, config, daily, gate, profile):
     if negative is not None:
         bundle = replace(bundle, imbalance_negative_prices_eur_per_mwh=np.broadcast_to(
             negative[0], bundle.pv_ac_mw.shape).copy())
-    floor, cap = settings["price_bounds"][name]
+    day = pd.Timestamp(inputs.grid.starts[0]).tz_convert("Europe/Rome").date().isoformat()
+    floor, cap = _price_bounds(settings, name, day)
     bids = da_bid_settings(dict(floor=floor, cap=cap, marginal_fill_fraction=settings["marginal_fill_fraction"]), law)
     correction = []
     if settings["continuation"]:

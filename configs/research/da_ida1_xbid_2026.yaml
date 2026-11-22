@@ -1,0 +1,50 @@
+# Matched DA/IDA1 auction policy and alternative continuous strategies in NORD.
+include: price_steps_xbid_january.yaml
+inputs:
+  zarr: outputs/xbid_k25_oct2025_sep2026/inputs/weather.zarr
+forecast:
+  curated_realized:
+    dataset_root: data/farms/curated/reviewed_ghi_2025_to_2026_09
+  maximum_missing_realized_intervals: 0
+pv:
+  forecast_replacement:
+    models_by_farm:
+      '1': {name: four_cycle_bigru_extended_037, kind: reviewed_hpo, artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_1/result.json, available_at_utc: '2026-11-09T00:00:00Z'}
+      '345': {name: four_cycle_bigru_core_025, kind: reviewed_hpo, artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_345/result.json, available_at_utc: '2026-11-09T00:00:00Z'}
+      '901': {name: four_cycle_tcn_extended_021, kind: reviewed_hpo, artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_901/result.json, available_at_utc: '2026-11-09T00:00:00Z'}
+      '910': {name: four_cycle_tcn_core_029, kind: reviewed_hpo, artifact_path: models/pv/reviewed_four_cycle_2026_selected/farm_910/result.json, available_at_utc: '2026-11-09T00:00:00Z'}
+continuous_optimization:
+  start_date: '2026-01-01'
+  end_date: '2026-09-30'
+  context_end_date: '2026-09-30'
+  weather_archive_tail_freeze_from: '2026-09-29T14:00:00+02:00'
+  weather_archive_tail_source_cutoff: '2026-09-29T13:45:00+02:00'
+  terminal_soc_scope: final_replay_day
+market:
+  valid_to: '2026-09-30'
+energy_price_forecast:
+  chronos_database: outputs/xbid_k25_oct2025_sep2026/inputs/chronos_forecasts.duckdb
+experiment_outputs:
+  overwrite_existing: false
+  plots: false
+  save_model_files: false
+realtime_mpc:
+  first_interval_priority: weighted
+  first_interval_weight: 25.0
+xbid:
+  adviser_policy: dispatch_residual
+  database: outputs/xbid_k25_oct2025_sep2026/inputs/market_gate_vwap.duckdb
+  execution_priority: best_price
+  depth_decay: linear_60min
+  horizon_minutes: 120
+  seeds: [43]
+  seed: 43
+  preflight_all_open_products: true
+auction_steps:
+  stepped_auctions: [DA, IDA1]
+  scenario_auctions: [DA, IDA1]
+  continuous_imbalance: true
+  delivery_price_bounds:
+    '2026-05-29': {DA: [-600, 4000]}
+solver:
+  threads: 2

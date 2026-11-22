@@ -49,15 +49,14 @@ class XbidControl:
     def __init__(self, replay):
         settings = replay.config["xbid"]
         self.adviser_policy = settings.get("adviser_policy", "dispatch_residual")
-        if getattr(replay, "step_policy", False) and self.adviser_policy != "tracker_lot_milp":
-            raise ValueError("Price-contingent auctions require the XBID tracker with pending-offer headroom")
-        if self.adviser_policy not in {"dispatch_residual", "tracker_lot_milp", "forecast_only", "forecast_soc"}:
+        if self.adviser_policy not in {"dispatch_residual", "tracker_lot_milp", "forecast_only", "forecast_soc",
+                                       "rolling_intrinsic_dp", "forecast_reservation"}:
             raise ValueError(f"Unknown XBID adviser policy {self.adviser_policy!r}")
         allowed = {"track_committed_grid", "causal_track_committed_grid", "deterministic_mpc"}
         if replay.dispatch_policy not in allowed or replay.perfect:
             raise ValueError("XBID requires a supported forecast-only controller")
-        if self.adviser_policy == "tracker_lot_milp" and replay.dispatch_policy != "track_committed_grid":
-            raise ValueError("The lot optimizer models greedy grid tracking")
+        if self.adviser_policy in {"tracker_lot_milp", "rolling_intrinsic_dp", "forecast_reservation"} and replay.dispatch_policy != "track_committed_grid":
+            raise ValueError("This XBID adviser models greedy grid tracking")
         if replay.aging.mode != "constant_throughput":
             raise ValueError("The XBID deterministic adviser requires throughput wear")
         self.mpc_settings = MpcSettings.from_config(replay.config)
@@ -82,6 +81,16 @@ class XbidControl:
             self.pool = prepared_market.fork(seed=settings["seed"], liquidity_fraction=settings.get("liquidity_fraction", 1.0))
         else:
             self.pool = prepared_market.fork()
+        priority, decay = settings.get("execution_priority", "random"), settings.get("depth_decay", "none")
+        if priority not in {"random", "best_price"} or decay not in {"none", "linear_60min"}:
+            raise ValueError("Unknown XBID execution priority or lifetime decay")
+        if self.adviser_policy in {"forecast_reservation", "rolling_intrinsic_dp"} and priority != "best_price":
+            raise ValueError("Price-aware XBID orders require deterministic best-price execution")
+        if priority != "random" or decay != "none":
+            self.pool.configure_execution(price_priority=priority == "best_price", linear_depth_decay=decay == "linear_60min")
+        if self.adviser_policy == "forecast_reservation":
+            from .xbid_reservation import ReservationForecasts
+            self.reservation_forecasts = ReservationForecasts(replay.prepared["energy_price_provider"], replay.daily)
         self.replay = replay
         self.advisory_plant = replace(replay.plant,
             battery=replace(replay.plant.battery, daily_cycle_limit_efc=None))
@@ -114,12 +123,20 @@ class XbidControl:
         first = index + 1
         # Include starts at the exact trading-window endpoint and only scored delivery products.
         delivery_starts = replay.starts[:len(full.interval_ids)]
-        stop = delivery_starts.searchsorted(cutoff + self.horizon, side="right")
+        intrinsic = self.adviser_policy == "rolling_intrinsic_dp"
+        if intrinsic:
+            # MI-XBID can already offer the following local delivery day.
+            following_midnight = cutoff.tz_convert("Europe/Rome").normalize() + pd.DateOffset(days=2)
+            stop = delivery_starts.searchsorted(following_midnight, side="left")
+        else:
+            stop = delivery_starts.searchsorted(cutoff + self.horizon, side="right")
         open_starts = self.pool.open_products(cutoff, delivery_starts[first:stop])
         # Advance the local calendar date, preserving real midnight on the 23- and 25-hour days.
         tomorrow = cutoff.tz_convert("Europe/Rome").date() + timedelta(days=1)
         midnight = pd.Timestamp(tomorrow, tz="Europe/Rome").tz_convert("UTC")
         midnight_in_window = cutoff < midnight <= cutoff + self.horizon
+        if intrinsic:
+            midnight_in_window = bool(len(open_starts) and midnight <= open_starts[-1] + pd.Timedelta(minutes=15))
         decision = {"cutoff_utc": cutoff.isoformat(), "current_interval_id": full.interval_ids[index],
                     "current_energy_mwh": replay.state.energy_mwh, "open_products": len(open_starts),
                     "planning_horizon_policy": self.planning_horizon_policy,
@@ -144,7 +161,10 @@ class XbidControl:
         # Each modeled product includes its entire delivery interval. Closed and
         # illiquid quarters still carry battery energy.
         horizon_stop = stop
-        if self.planning_horizon_policy == "legacy_remainder_of_day":
+        if intrinsic:
+            horizon_stop = delivery_starts.get_loc(open_starts[-1]) + 1
+            decision["planning_horizon_policy"] = "all_open_delivery_products"
+        elif self.planning_horizon_policy == "legacy_remainder_of_day":
             day = replay.day_for_product[full.interval_ids[index]]
             day_stop = replay.day_offsets[day] + len(replay.daily[day]["grid"].interval_ids)
             horizon_stop = max(day_stop, delivery_starts.get_loc(open_starts[-1]) + 1)
@@ -213,8 +233,30 @@ class XbidControl:
             decision.update(soft_target_applied=True, soft_target_boundary_index=target_index,
                 soft_target_boundary_utc=pd.Timestamp(target_boundary).isoformat(),
                 soft_target_energy_mwh=self.advisory_plant.battery.capacity_mwh * mpc_settings.terminal_soc_target_percent / 100)
+        if self.adviser_policy == "forecast_reservation":
+            self._correct_reservation(cutoff, inputs, open_set, commitments, provisional, forecasts, decision)
+            return
         solver = SolverSettings(**replay.config["solver"])
-        if tracker:
+        if intrinsic:
+            from ..optimization.xbid_intrinsic import solve_rolling_intrinsic
+
+            buy_ladders, sell_ladders = [], []
+            for t, start in enumerate(horizon.starts):
+                lower, upper = self._order_bounds(horizon.interval_ids[t], horizon.delta_hours[t], commitments[t])
+                for side, cap, ladders in (("buy", -lower, buy_ladders), ("sell", upper, sell_ladders)):
+                    max_lots = self._lot_capacity(cap)
+                    ladders.append(self.pool.price_ladder(cutoff, start, side, max_lots=max_lots)
+                                   if start in open_set and max_lots else ())
+            buy_lots = [sum(n for _, n in ladder) for ladder in buy_ladders]
+            sell_lots = [sum(n for _, n in ladder) for ladder in sell_ladders]
+            month = replay.fees.month(cutoff)
+            prior_fee_volume = replay.fees.starting_volume(replay.market.transaction_fee_state, month)
+            marginal_fee = replay.fees.increment(month, prior_fee_volume, LOT_MWH) / LOT_MWH
+            result = solve_rolling_intrinsic(inputs, buy_ladders, sell_ladders, fee_eur_per_mwh=marginal_fee)
+            decision.update(adviser_policy=self.adviser_policy, intrinsic_marginal_fee_eur_per_mwh=marginal_fee,
+                            products_with_requestable_depth=sum(bool(b or s) for b, s in zip(buy_lots, sell_lots)))
+            decision.update({f"intrinsic_{key}": value for key, value in result.diagnostics.items()})
+        elif tracker:
             from ..optimization.xbid_tracker import solve_xbid_tracker
 
             # Both capacities are as seen at the cutoff and expressed from the farm's
@@ -226,22 +268,11 @@ class XbidControl:
                 buy_lots[t] = self.pool.available_lots(cutoff, start, "buy")
                 sell_lots[t] = self.pool.available_lots(cutoff, start, "sell")
             if getattr(replay, "step_policy", False):
-                # Reserve worst-case binding headroom for each submitted, unpublished curve.
                 for start in open_starts:
                     t = delivery_starts.get_loc(start) - first
-                    product = horizon.interval_ids[t]
-                    day = replay.day_for_product[product]
-                    reserve = {"buy": 0., "sell": 0.}
-                    for auction, steps in replay.offers.get(day, {}).items():
-                        if auction not in replay.known[day]:
-                            for step in steps:
-                                if step["product_id"] == product:
-                                    reserve[step["side"]] += step["quantity_mwh"]
-                    h = horizon.delta_hours[t]
-                    buy_room = commitments[t] + h * replay.plant.poi_import_mw - reserve["buy"]
-                    sell_room = h * replay.plant.poi_export_mw - commitments[t] - reserve["sell"]
-                    buy_lots[t] = min(buy_lots[t], max(0, int(np.floor(buy_room / LOT_MWH + 1e-9))))
-                    sell_lots[t] = min(sell_lots[t], max(0, int(np.floor(sell_room / LOT_MWH + 1e-9))))
+                    lower, upper = self._order_bounds(horizon.interval_ids[t], horizon.delta_hours[t], commitments[t])
+                    buy_lots[t] = min(buy_lots[t], self._lot_capacity(-lower))
+                    sell_lots[t] = min(sell_lots[t], self._lot_capacity(upper))
             result = solve_xbid_tracker(inputs, buy_lots, sell_lots, solver)
             diagnostic = result.diagnostics
             for key in ("primary_certified", "curtailment_certified", "volume_certified", "selected_stage",
@@ -275,6 +306,8 @@ class XbidControl:
                                               * inputs.import_fee_eur_per_mwh))
             if diagnostic.get("failure_reason"):
                 decision["failure_reason"] = diagnostic["failure_reason"]
+        elif intrinsic:
+            terminal_cost = plan.terminal_cost_eur
         else:
             terminal_cost = plan.components["terminal_cost_eur"] if decision["soft_target_applied"] else 0.0
         decision["soft_target_cost_eur"] = terminal_cost if decision["soft_target_applied"] else 0.0
@@ -283,7 +316,11 @@ class XbidControl:
         for start in open_starts:
             t = delivery_starts.get_loc(start) - first
             duration = horizon.delta_hours[t]
-            if tracker:
+            if tracker or intrinsic:
+                # All open quarters enter the DP and are counted at the cutoff. There is no
+                # order to log for a product without requestable depth in either direction.
+                if intrinsic and not buy_lots[t] and not sell_lots[t]:
+                    continue
                 lots = int(plan.signed_lots[t])
                 requested = lots * LOT_MWH
                 grid_mwh = float(plan.grid_mw[t]) * duration
@@ -304,8 +341,7 @@ class XbidControl:
                 desired = grid_mwh - inputs.planning_position_mwh[t] + recoverable
                 # If a provisional auction changes, the immediately binding position
                 # plus this fill must still respect the physical connection.
-                limited = np.clip(desired, -replay.plant.poi_import_mw * duration - commitments[t],
-                                  replay.plant.poi_export_mw * duration - commitments[t])
+                limited = np.clip(desired, *self._order_bounds(horizon.interval_ids[t], duration, commitments[t]))
                 requested = quantize_mwh(limited)
                 side = "sell" if requested > 0 else "buy"
                 available = self.pool.available_mwh(cutoff, start, side) if requested else 0.0
@@ -324,6 +360,68 @@ class XbidControl:
                 poi_headroom_mwh=max(0.0, replay.plant.poi_export_mw * duration - grid_mwh),
                 residual_mwh=grid_mwh - inputs.planning_position_mwh[t], requested_mwh=requested,
                 available_mwh=available, filled_mwh=sum(fill["signed_mwh"] for fill in matched), **evidence))
+
+    @staticmethod
+    def _lot_capacity(volume):
+        return max(0, int(np.floor(volume / LOT_MWH + 1e-9)))
+
+    def _order_bounds(self, product, duration, binding):
+        """Reserve both extreme awards of every submitted but unpublished auction curve."""
+        replay = self.replay
+        lower = -replay.plant.poi_import_mw * duration - binding
+        upper = replay.plant.poi_export_mw * duration - binding
+        if getattr(replay, "step_policy", False):
+            day = replay.day_for_product[product]
+            for auction, steps in replay.offers.get(day, {}).items():
+                if auction in replay.known[day]:
+                    continue
+                for step in steps:
+                    if step["product_id"] == product:
+                        if step["side"] == "buy":
+                            lower += step["quantity_mwh"]
+                        else:
+                            upper -= step["quantity_mwh"]
+        return min(0., lower), max(0., upper)
+
+    def _correct_reservation(self, cutoff, inputs, open_set, committed, provisional, forecasts, decision):
+        from .xbid_reservation import correction_plan
+        from ..optimization.xbid_intrinsic import tracker_step
+
+        grid = inputs.grid
+        rows = self.reservation_forecasts.at(cutoff, grid.starts)
+        quantiles = np.array([record[2] for record in rows])
+        positions = inputs.planning_position_mwh
+        energy = inputs.state.energy_mwh
+        decision.update(adviser_policy=self.adviser_policy, status="forecast_reservation", has_plan=True,
+                        projected_energy_mwh=energy, horizon_start_utc=grid.starts[0].isoformat(),
+                        horizon_end_utc=grid.ends[-1].isoformat(), soft_target_applied=False,
+                        soft_target_boundary_index=None, soft_target_boundary_utc=None, soft_target_energy_mwh=None,
+                        closing_inventory_mark_eur_per_internal_mwh=quantiles[-1, 1]*inputs.plant.battery.eta_discharge)
+        for t, (product, start, duration) in enumerate(zip(grid.interval_ids, grid.starts, grid.delta_hours)):
+            position = positions[t]
+            filled = 0.
+            if start in open_set:
+                desired, limited, lots, eligible, average_limit, last_price, gain = correction_plan(
+                    inputs, t, energy, quantiles, self._order_bounds(product, duration, committed[t]),
+                    self.pool, self.replay.fees, self.replay.market.transaction_fee_state)
+                order = lots * LOT_MWH
+                matches = self.pool.match(cutoff, start, order, reservation_price=last_price) if lots else []
+                for fill in matches:
+                    self._book(cutoff, start, product, fill)
+                filled = sum(fill["signed_mwh"] for fill in matches)
+                issue, auction, (q20, q50, q80) = rows[t]
+                pv = float(inputs.pv_ac_mw[0, t])
+                self.requests.append(dict(cutoff_utc=cutoff.isoformat(), interval_id=product,
+                    delivery_start_utc=start.isoformat(), adviser_policy=self.adviser_policy,
+                    binding_position_mwh=committed[t], provisional_ida3_mwh=provisional[t], planning_position_mwh=position,
+                    provisional_ida3_source_cutoff_utc=forecasts[product][1] if product in forecasts else None,
+                    provisional_ida3_source_auction="IDA2" if product in forecasts else None,
+                    forecast_pv_mw=pv, projected_start_mwh=energy, residual_mwh=desired, desired_mwh=desired,
+                    binding_limited_desired_mwh=limited, requested_mwh=order, available_mwh=eligible*LOT_MWH,
+                    filled_mwh=filled, reservation_average_eur_per_mwh=average_limit, worst_fill_limit_eur_per_mwh=last_price,
+                    estimated_gain_eur=gain, chronos_gate=auction, chronos_issue_utc=issue.isoformat(),
+                    chronos_q20_eur_per_mwh=q20, chronos_q50_eur_per_mwh=q50, chronos_q80_eur_per_mwh=q80))
+            energy, _, _ = tracker_step(inputs, t, energy, position + filled)
 
     def _correct_forecast(self, cutoff, grid, projected, pv, open_set, committed, provisional, forecasts):
         """Trade forecast errors, optionally restoring storage toward its SOC reference.
@@ -348,7 +446,7 @@ class XbidControl:
             target = float(np.clip(target, lo, hi))
             if start in open_set:
                 desired = target - position
-                limited = float(np.clip(desired, lo - committed[t], hi - committed[t]))
+                limited = float(np.clip(desired, *self._order_bounds(product, duration, committed[t])))
                 order = quantize_mwh(limited)
                 side = "sell" if order > 0 else "buy"
                 available = self.pool.available_mwh(cutoff, start, side) if order else 0.0
@@ -421,7 +519,11 @@ class XbidControl:
             delivery_start_utc=start.isoformat(), **fill, trade_id=trade_id, transaction_fee_eur=fee))
 
     def save(self, destination):
-        columns = REQUEST_COLUMNS + TRACKER_REQUEST_COLUMNS if self.adviser_policy == "tracker_lot_milp" else REQUEST_COLUMNS
+        columns = REQUEST_COLUMNS + TRACKER_REQUEST_COLUMNS if self.adviser_policy in {"rolling_intrinsic_dp", "tracker_lot_milp"} else REQUEST_COLUMNS
+        if self.adviser_policy == "forecast_reservation":
+            columns += ("adviser_policy", "forecast_pv_mw", "projected_start_mwh", "reservation_average_eur_per_mwh",
+                        "worst_fill_limit_eur_per_mwh", "estimated_gain_eur", "chronos_gate", "chronos_issue_utc",
+                        "chronos_q20_eur_per_mwh", "chronos_q50_eur_per_mwh", "chronos_q80_eur_per_mwh")
         if self.adviser_policy in {"forecast_only", "forecast_soc"}:
             columns += ("adviser_policy", "forecast_pv_mw", "projected_start_mwh", "reference_soc_mwh", "soc_adjustment_mwh")
         pd.DataFrame(self.requests, columns=columns).to_csv(destination / "csv/xbid_requests.csv", index=False)

@@ -880,7 +880,7 @@ class ContinuousReplay:
         if self.config.get("benchmark_policy", {}).get("matched_auction_loss") and self.reference_auction == "integrated":
             return build_model(inputs, continuous_imbalance=True, balance_expected_delivery=True)
         if self.reference_auction == "integrated":
-            return build_model(inputs)
+            return build_model(inputs, continuous_imbalance=self.config.get("auction_steps", {}).get("continuous_imbalance", False))
         return build_model(inputs, auction_policy=self.reference_auction)
 
     def _submit(self, event, *, dispatch_after_award=False, retry_inputs=None):
