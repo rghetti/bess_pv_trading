@@ -1,9 +1,11 @@
 """Extend the stepped study using its verified inputs and completed controls."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
+import fcntl
 import json
 from multiprocessing import get_context
 from pathlib import Path
+from time import sleep
 
 from run_da_ida1_xbid_2026 import (
     FARMS, POLICIES, ROOT, _atomic_json, _configuration_fingerprint, batch_lock,
@@ -24,6 +26,28 @@ PAIRS = tuple((policy, f"quantity_{policy}") for policy in ADVISERS) + (
 
 def load_json(path):
     return json.loads(path.read_text())
+
+
+def wait_for_base_audit(base, expected_spec):
+    """Wait for publication without keeping any extension solver workers alive."""
+    while True:
+        with (base / "run.lock").open("rb") as lock:
+            current = load_json(base / "study.json")
+            if any(current[key] != value for key, value in expected_spec.items()):
+                raise ValueError("The stepped study specification changed")
+            if current["status"] == "complete":
+                return
+            if current["status"] == "failed":
+                raise ValueError(f"Stepped study audit failed. See {base / 'study.json'}")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                if load_json(base / "study.json")["status"] == "complete":
+                    return
+                raise ValueError(f"Stepped study stopped before audit. See {base / 'replay.log'}")
+        sleep(20)
 
 
 def write_comparison(output, base, plan, results):
@@ -57,16 +81,18 @@ def main():
     parser.add_argument("--base", type=Path, required=True)
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--workers", type=int, default=10)
     parser.add_argument("--policies", nargs="+", choices=NEW_POLICIES, default=NEW_POLICIES)
     args = parser.parse_args()
     base, output = args.base.resolve(), args.output.resolve()
     if output == base or args.workers < 1 or len(set(args.policies)) != len(args.policies):
         parser.error("Use a separate output directory, positive worker count and distinct policies")
     base_plan = load_json(base / "study.json")
-    if base_plan["status"] != "complete":
-        raise ValueError("The stepped study must finish before its inputs and controls can be reused")
+    if base_plan["status"] not in {"running", "complete"}:
+        raise ValueError("The stepped study needs completed input preflights")
     farms, threads = base_plan["farms"], base_plan["threads_per_solve"]
+    base_spec = {key: base_plan[key] for key in
+                 ("first_day", "last_day", "delivery_days", "farms", "policies", "threads_per_solve")}
     expected_days = pd.date_range(base_plan["first_day"], base_plan["last_day"]).strftime("%Y-%m-%d").tolist()
     configs = {farm: read_config(ROOT / "configs/research/da_ida1_xbid_2026.yaml", args.data_root.resolve(), farm,
         base_plan["first_day"], base_plan["last_day"], threads) for farm in farms}
@@ -86,8 +112,8 @@ def main():
                     or receipt["cache_sha256"] != file_sha256(folder / "prepared.pkl")):
                 raise ValueError(f"Prepared inputs differ for farm {farm}")
             receipts[farm] = receipt
-        pins = {"base": str(base), "base_study_sha256": file_sha256(base / "study.json"),
-                "base_audit_sha256": file_sha256(base / "audited_totals.csv"), "sources": sources,
+        pins = {"base": str(base), "base_study": base_spec, "sources": sources,
+                "prepared_cache_sha256": {str(farm): receipt["cache_sha256"] for farm, receipt in receipts.items()},
                 "source_sha256": source_sha256(), "launcher_sha256": file_sha256(Path(__file__)),
                 "arm_runner_sha256": file_sha256(Path(__file__).with_name("run_da_ida1_xbid_2026.py")),
                 "reporter_sha256": file_sha256(Path(__file__).with_name("report_da_ida1_xbid_2026.py"))}
@@ -116,7 +142,12 @@ def main():
                     pd.DataFrame(results).sort_values(["farm", "policy"]).to_csv(output / "audited_totals.csv", index=False)
                 _atomic_json(output / "study.json", {**plan, "completed": len(results), "errors": errors})
             if not errors and set(farms) == set(FARMS) and set(args.policies) == set(NEW_POLICIES):
+                pool.shutdown(wait=True)
                 try:
+                    _atomic_json(output / "study.json", {**plan, "completed": len(results),
+                                                        "status": "waiting_for_stepped_audit"})
+                    print("Extension replays audited. Waiting for the stepped audit to publish the comparison.", flush=True)
+                    wait_for_base_audit(base, base_spec)
                     write_comparison(output, base, plan, results)
                 except Exception as error:
                     errors["review"] = str(error)
