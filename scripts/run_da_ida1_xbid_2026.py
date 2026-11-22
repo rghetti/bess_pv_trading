@@ -107,13 +107,20 @@ def prepare(farm, config, directory):
     return saved
 
 
-def run_arm(farm, policy, config, directory, receipt):
-    with (directory / "prepared.pkl").open("rb") as stream:
+def run_arm(farm, policy, config, directory, receipt, *, prepared_dir=None):
+    directory.mkdir(exist_ok=True, parents=True)
+    with ((prepared_dir or directory) / "prepared.pkl").open("rb") as stream:
         prepared = pickle.load(stream)
     if prepared["input_fingerprint"] != receipt["input_fingerprint"]:
         raise ValueError(f"Prepared inputs changed for farm {farm}")
-    adviser = POLICIES[policy]
+    adviser_name = policy.removeprefix("quantity_")
+    full_day = adviser_name == "k25_full_day"
+    adviser = POLICIES["k25" if full_day else adviser_name]
     config = deepcopy(config)
+    if policy.startswith("quantity_"):
+        config["auction_steps"]["policy"] = "point"
+    if full_day:
+        config["xbid"]["remainder_of_delivery_day"] = True
     config["xbid"]["enabled"] = adviser is not None
     if adviser is not None:
         config["xbid"]["adviser_policy"] = adviser

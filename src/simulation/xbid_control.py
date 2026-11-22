@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
 from itertools import groupby
 import json
 
@@ -70,6 +69,7 @@ class XbidControl:
             raise ValueError("Unknown XBID terminal SOC policy")
         if self.terminal_soc_policy == "midnight_in_trading_window" and self.mpc_settings.terminal_inventory_mode != "soft_target":
             raise ValueError("Midnight XBID SOC valuation requires a configured soft target")
+        self.remainder_of_delivery_day = settings.get("remainder_of_delivery_day", False)
         self.horizon = pd.Timedelta(minutes=settings["horizon_minutes"])
         if self.horizon <= pd.Timedelta(0):
             raise ValueError("XBID horizon_minutes must be positive")
@@ -124,21 +124,25 @@ class XbidControl:
         # Include starts at the exact trading-window endpoint and only scored delivery products.
         delivery_starts = replay.starts[:len(full.interval_ids)]
         intrinsic = self.adviser_policy == "rolling_intrinsic_dp"
-        if intrinsic:
+        remainder = self.remainder_of_delivery_day
+        local_day = cutoff.tz_convert("Europe/Rome").normalize()
+        midnight = (local_day + pd.DateOffset(days=1)).tz_convert("UTC")
+        if remainder:
+            stop = delivery_starts.searchsorted(midnight, side="left")
+        elif intrinsic:
             # MI-XBID can already offer the following local delivery day.
             following_midnight = cutoff.tz_convert("Europe/Rome").normalize() + pd.DateOffset(days=2)
             stop = delivery_starts.searchsorted(following_midnight, side="left")
         else:
             stop = delivery_starts.searchsorted(cutoff + self.horizon, side="right")
         open_starts = self.pool.open_products(cutoff, delivery_starts[first:stop])
-        # Advance the local calendar date, preserving real midnight on the 23- and 25-hour days.
-        tomorrow = cutoff.tz_convert("Europe/Rome").date() + timedelta(days=1)
-        midnight = pd.Timestamp(tomorrow, tz="Europe/Rome").tz_convert("UTC")
-        midnight_in_window = cutoff < midnight <= cutoff + self.horizon
+        midnight_in_window = remainder or (cutoff < midnight <= cutoff + self.horizon)
         if intrinsic:
             midnight_in_window = bool(len(open_starts) and midnight <= open_starts[-1] + pd.Timedelta(minutes=15))
         decision = {"cutoff_utc": cutoff.isoformat(), "current_interval_id": full.interval_ids[index],
                     "current_energy_mwh": replay.state.energy_mwh, "open_products": len(open_starts),
+                    "commercial_window": ("remainder_of_delivery_day" if remainder else
+                                          "all_open_delivery_products" if intrinsic else "fixed_lead"),
                     "planning_horizon_policy": self.planning_horizon_policy,
                     "terminal_soc_policy": self.terminal_soc_policy, "next_midnight_utc": midnight.isoformat(),
                     "midnight_in_trading_window": midnight_in_window, "soft_target_applied": False,
