@@ -57,6 +57,27 @@ All three policies use stepped DA and IDA1 bids, quantity orders in IDA2 and IDA
 
 [Liquidity decay implementation](../../../scripts/run_xbid_quantile_backstop.py) · [Matching and market gates](../../../src/simulation/xbid_market.py) · [Trading and battery planning horizons](../../../src/simulation/xbid_control.py)
 
+## Simulation solve times
+
+Timing percentiles use all 365 delivery days. Auction runtimes are the recorded elapsed solve times, grouped by delivery date. XBID runtimes are grouped by the Italian local date of the decision cutoff. The daily total adds auction and XBID solve times for each day. It excludes auction model building, input preparation, file writes and physical execution.
+
+| Trader | Timing metric | Samples | P50 | P90 | P95 | P99 |
+|---|---|---:|---:|---:|---:|---:|
+| Greedy imbalance minimizer | All solves (s per day) | 365 | 3.726 | 5.655 | 6.468 | 8.405 |
+| Adapted myopic rolling intrinsic trader | All solves (s per day) | 365 | 4.999 | 6.896 | 7.774 | 9.425 |
+| Mixed imbalance aware trader | All solves (s per day) | 365 | 4.933 | 6.963 | 7.574 | 9.155 |
+| Greedy imbalance minimizer | Auction solves (s per day) | 365 | 3.221 | 5.170 | 5.989 | 7.661 |
+| Adapted myopic rolling intrinsic trader | Auction solves (s per day) | 365 | 3.170 | 5.089 | 5.927 | 7.574 |
+| Mixed imbalance aware trader | Auction solves (s per day) | 365 | 3.114 | 5.115 | 5.867 | 7.305 |
+| Greedy imbalance minimizer | Auction solve (s per invocation) | 1,809 | 0.013 | 2.293 | 3.100 | 4.917 |
+| Adapted myopic rolling intrinsic trader | Auction solve (s per invocation) | 1,809 | 0.013 | 2.259 | 3.087 | 4.774 |
+| Mixed imbalance aware trader | Auction solve (s per invocation) | 1,809 | 0.013 | 2.217 | 3.036 | 4.830 |
+| Greedy imbalance minimizer | XBID solve (ms per solved cutoff) | 34,988 | 4.633 | 9.202 | 9.840 | 10.973 |
+| Adapted myopic rolling intrinsic trader | XBID solve (ms per solved cutoff) | 34,988 | 19.468 | 30.607 | 33.300 | 37.648 |
+| Mixed imbalance aware trader | XBID solve (ms per solved cutoff) | 34,988 | 18.924 | 30.275 | 32.236 | 37.179 |
+
+XBID per-cutoff percentiles include only cutoffs where a solve ran. The greedy policy records the sum of its Gurobi stage runtimes. The two dynamic programming policies record elapsed time inside the selected solver routine. These timings reflect the original concurrent replays and exclude work outside the timed calls, including forecast preparation, liquidity matching and settlement.
+
 ## Accounting and battery wear
 
 Net profit includes auction and XBID cash flows, realized Terna imbalance settlement, modeled battery wear, and applicable transaction fees. The additional €0.10/MWh XBID surcharge was applied after the replay to all executed buy and sell volume. Annual profit per MW divides by installed AC PV capacity. Absolute imbalance sums the magnitude of each quarter-hour’s deviation from the final binding position. Both annual energy percentages divide by total realized PV production before curtailment.
