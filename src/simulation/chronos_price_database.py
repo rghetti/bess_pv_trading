@@ -33,6 +33,8 @@ class _ForecastCurve:
     quantiles: np.ndarray
     request_sha256: str
     run_identity: str
+    issued_at: pd.Timestamp | None = None
+    source: str = "chronos2_gate_database"
 
 
 class ChronosPriceDatabase:
@@ -130,7 +132,8 @@ class ChronosPriceDatabase:
             missing = starts[np.flatnonzero(positions < 0)[0]]
             raise ValueError(f"Chronos {curve.gate}/{name} forecast lacks product {missing}")
         return self.levels, curve.quantiles[positions], {
-            "source": "chronos2_gate_database", "decision_gate": curve.gate,
+            "source": curve.source, "decision_gate": curve.gate,
+            "forecast_issued_at_utc": (curve.issued_at or curve.decision).isoformat(),
             "forecast_decision_at_utc": curve.decision.isoformat(), "request_sha256": curve.request_sha256,
             "run_identity": curve.run_identity, "database_sha256": self.provenance["sha256"]}
 
@@ -140,4 +143,4 @@ class ChronosPriceDatabase:
             raise ValueError("Chronos median adapter supports one deterministic price path")
         levels, matrix, provenance = self.quantiles(name, cutoff, starts)
         values = matrix[:, levels.index(0.5)]
-        return PricePrediction(values, values[None, :], cutoff, provenance)
+        return PricePrediction(values, values[None, :], pd.Timestamp(provenance["forecast_issued_at_utc"]), provenance)

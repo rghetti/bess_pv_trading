@@ -220,7 +220,7 @@ class MatchedDPReplay(ContinuousReplay):
         return super()._events()
 
 
-def run_policy(policy, base_config, output, receipt, *, prepared_path=None, echo_progress=False):
+def run_policy(policy, base_config, output, receipt, *, prepared_path=None, echo_progress=False, label=None):
     config = deepcopy(base_config)
     weight = WEIGHTS[policy]
     config["imbalance_dp_pilot"]["weight"] = weight
@@ -229,19 +229,26 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, echo
         prepared = pickle.load(stream)
     if prepared["input_fingerprint"] != receipt["input_fingerprint"]:
         raise ValueError(f"Prepared inputs changed for {policy}")
+    gates = config["gme_oracle_experiment"]["participating_auctions"]
+    if len(gates) < 4:
+        from bess_pv_trading.simulation.continuous_participation import _profile_inputs
+
+        prepared = _profile_inputs(prepared, gates)
     lookback = config["imbalance_dp_pilot"]["lookback_minutes"]
     prepared["xbid_market"] = WindowedMarket.from_database(
         Path(config["_project_root"]) / config["xbid"]["database"],
         prepared["days"][0], prepared["days"][-1], config["xbid"]["seed"])
     prepared["xbid_market"].lookback_minutes = lookback
-    destination = output / "farm_910" / "runs" / policy
+    farm = config["plant"]["farm_id"]
+    label = label or policy
+    destination = output / f"farm_{farm}" / "runs" / label
     manifest = destination / "json/manifest.json"
     if manifest.exists() and (record := json.loads(manifest.read_text()))["status"] == "complete":
         if (record["config_fingerprint"] != _configuration_fingerprint(config)
                 or record["input_fingerprint"] != receipt["input_fingerprint"]):
             raise ValueError(f"Saved {policy} replay uses different inputs")
     else:
-        with (output / f"{policy}.log").open("a", buffering=1) as log:
+        with (output / f"{label}.log").open("a", buffering=1) as log:
             def progress(message):
                 print(message, file=log, flush=True)
                 if echo_progress:
@@ -263,17 +270,24 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, echo
         window_us = lookback * 60_000_000
         lots = np.rint(fills.awarded_quantity_mw * 10).astype("int64")
         visible_mwh = (lots * (window_us - age_us) // window_us) * LOT_MWH
-        horizon = pd.Timedelta(minutes=config["xbid"]["horizon_minutes"])
-        if (not ((delivery > cutoff) & (delivery <= cutoff + horizon)).all()
+        if config["xbid"].get("remainder_of_delivery_day"):
+            zone = config["gme_oracle_experiment"]["timezone"]
+            in_window = delivery.dt.tz_convert(zone).dt.date.eq(cutoff.dt.tz_convert(zone).dt.date)
+        else:
+            in_window = delivery <= cutoff + pd.Timedelta(minutes=config["xbid"]["horizon_minutes"])
+        if (not ((delivery > cutoff) & in_window).all()
                 or not ((age_us > 0) & (age_us < window_us)).all()
                 or (fills.signed_mwh.abs() > visible_mwh + 1e-9).any()):
             raise ValueError(f"{policy} fills violate the trading horizon or liquidity decay")
+    settings = config["imbalance_dp_pilot"]
+    if "xbid_surcharge_eur_per_mwh" in settings:
+        surcharge = float(fills.signed_mwh.abs().sum()) * settings["xbid_surcharge_eur_per_mwh"]
+        summary.update(xbid_surcharge_eur=surcharge, net_eur_after_xbid_surcharge=summary["net_eur"] - surcharge)
     if weight is not None:
         decisions = pd.read_csv(destination / "csv/xbid_decisions.csv").dropna(subset=["no_order_absolute_imbalance_mwh"])
         summary["cutoffs_with_forecast_imbalance"] = int(decisions.no_order_absolute_imbalance_mwh.gt(1e-8).sum())
         summary["cutoffs_reducing_forecast_imbalance"] = int((decisions.no_order_absolute_imbalance_mwh
                                                           - decisions.forecast_absolute_imbalance_mwh).gt(1e-8).sum())
-        settings = config["imbalance_dp_pilot"]
         if "required_reduction_fraction" in settings:
             cap = decisions.no_order_absolute_imbalance_mwh * (1 - settings["required_reduction_fraction"])
             meets_cap = decisions.forecast_absolute_imbalance_mwh.le(cap + 1e-8)
@@ -282,13 +296,11 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, echo
                     or not np.array_equal(decisions.imbalance_cap_met, meets_cap)
                     or not fills.cutoff_utc.isin(decisions.cutoff_utc[meets_cap]).all()):
                 raise ValueError("A capped XBID execution did not respect the forecast imbalance requirement")
-            surcharge = float(fills.signed_mwh.abs().sum()) * settings["xbid_surcharge_eur_per_mwh"]
             summary.update(cutoffs_meeting_positive_imbalance_cap=int(
                     (meets_cap & decisions.no_order_absolute_imbalance_mwh.gt(1e-8)).sum()),
-                cutoffs_without_qualifying_plan=int((~meets_cap).sum()),
-                xbid_surcharge_eur=surcharge, net_eur_after_xbid_surcharge=summary["net_eur"] - surcharge)
+                cutoffs_without_qualifying_plan=int((~meets_cap).sum()))
     print(f"{policy} audited for {len(daily)} delivery days", flush=True)
-    return {"policy": policy, "weight_eur_per_mwh": weight, "lookback_minutes": lookback, **summary}, daily
+    return {"policy": label, "weight_eur_per_mwh": weight, "lookback_minutes": lookback, **summary}, daily
 
 
 def main():

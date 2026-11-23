@@ -21,7 +21,7 @@ def _price_bounds(settings, auction, day):
     return bounds
 
 
-def prepare_curves(config, prepared):
+def prepare_curves(config, prepared, *, prior_before=None):
     """Fit each own-gate temporal kernel on complete, previously published curves."""
     settings = config["auction_steps"]
     root = Path(config["_project_root"]) / settings["calibration_root"]
@@ -31,7 +31,8 @@ def prepare_curves(config, prepared):
     gates = {}
     for daily in prepared["days_data"].values():
         for gate in daily["schedule"]:
-            gates.setdefault(gate.auction, gate)
+            if prior_before is None or pd.Timestamp(day).date() >= prior_before:
+                gates.setdefault(gate.auction, gate)
     metadata = provider.provenance["metadata"]
     inventories = metadata.get("inventories")
     if inventories is None:
@@ -65,6 +66,12 @@ def prepare_curves(config, prepared):
             raise ValueError(f"No matched pre-cutoff forecasts and outcomes for {name}")
         fits[name] = fit_da_price_calibration(pd.concat(frames, ignore_index=True), gate.submission_at, auction=name,
             variant=variant, start=start, end=settings["calibration_end"], result_clock=config["market"]["result_times"][name])
+    if prior_before is not None:
+        from .da_contingent_inputs import DAPriceCalibration
+
+        prior = DAPriceCalibration(float(np.log(2.)), {
+            "method": "fixed_exponential_correlation_prior", "half_life_hours": 1.,
+            "latest_assumed_label_publication_utc": "1970-01-01T00:00:00Z"})
     for day, daily in prepared["days_data"].items():
         daily["step_laws"] = {}
         for gate in daily["schedule"]:
@@ -73,9 +80,13 @@ def prepare_curves(config, prepared):
             starts = pd.DatetimeIndex(daily["grid"].starts)[list(gate.eligible_intervals)]
             floor, cap = _price_bounds(settings, gate.auction, day)
             daily["step_laws"][gate.auction] = build_da_price_paths(provider, gate.submission_at, starts,
-                fits[gate.auction], auction=gate.auction, pairs=settings["pairs"], floor=floor, cap=cap,
+                prior if prior_before is not None and pd.Timestamp(day).date() < prior_before else fits[gate.auction],
+                auction=gate.auction, pairs=settings["pairs"], floor=floor, cap=cap,
                 seed=settings["seed"] + pd.Timestamp(day).toordinal())
-    return {gate: fit.provenance for gate, fit in fits.items()}
+    provenance = {gate: fit.provenance for gate, fit in fits.items()}
+    if prior_before is not None:
+        provenance["precalibration_prior"] = {**prior.provenance, "before_delivery_day": str(prior_before)}
+    return provenance
 
 
 def correction_opportunity(product, horizon_minutes):
