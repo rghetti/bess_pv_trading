@@ -116,7 +116,8 @@ class QuantileBackstopControl(XbidControl):
             order, reason = desired_trade(phase, signed_offer_mwh=level, price=price,
                                           q10=quantiles[0], q50=quantiles[1], q90=quantiles[2],
                                           open_position=prior + request, lower_position=-cap, upper_position=cap,
-                                          backed_mwh=backed, cost_per_leg=fee, width_factor=self.rules["width_factor"])
+                                          backed_mwh=backed, cost_per_leg=fee, width_factor=self.rules["width_factor"],
+                                          median=self.rules["entry_band"] == "median")
             if order:
                 request += order
                 limit = price
@@ -152,7 +153,7 @@ class QuantileBackstopControl(XbidControl):
             backed = 0.
             if phase == "settlement" and self.rules["asset_backed"] and abs(prior) >= LOT_MWH - 1e-8:
                 backed = farm_backing(inputs, positions, t, prior, **stress)
-            if phase == "speculation" and not prior and buys and sells and sells[0][0] >= buys[0][0]:
+            if phase == "speculation" and not prior and buys and sells and sells[0][0] > buys[0][0] + 1e-8:
                 candidates = [(0., None, "crossed_proxy", 0.)]
             else:
                 candidates = [(*self._ladder_order(ladder, phase, sign, prior, cap, quantiles, backed, entry_fee),
@@ -219,6 +220,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--no-physical-backstop", action="store_true")
     parser.add_argument("--lookback-minutes", type=int, default=10)
+    parser.add_argument("--entry-band", choices=("outer", "median"), default="outer")
     args = parser.parse_args()
     if args.start > args.end or not 1 <= args.lookback_minutes <= 60:
         parser.error("Require ordered dates and a 1–60 minute liquidity lookback")
@@ -233,6 +235,7 @@ def main():
                                    "rules_sha256": file_sha256(Path(__file__).with_name("xbid_quantile_backstop.py")),
                                    "extra_cost_per_leg": 0.60, "width_factor": 0.5, "position_fraction": 1.,
                                    "lookback_minutes": args.lookback_minutes,
+                                   "entry_band": args.entry_band,
                                    "asset_backed": not args.no_physical_backstop}
     with batch_lock(output):
         check_coverage({910: config}, args.start, args.end)
