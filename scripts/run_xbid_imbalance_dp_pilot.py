@@ -223,8 +223,11 @@ class MatchedDPReplay(ContinuousReplay):
 def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prepared=None,
                echo_progress=False, label=None):
     config = deepcopy(base_config)
-    weight = WEIGHTS[policy]
+    auction_only = policy == "auction_only"
+    weight = None if auction_only else WEIGHTS[policy]
     config["imbalance_dp_pilot"]["weight"] = weight
+    if auction_only:
+        config["xbid"]["enabled"] = False
     config["xbid"]["adviser_policy"] = "dispatch_residual" if weight is None else "forecast_reservation"
     if prepared is None:
         with (prepared_path or output / "prepared.pkl").open("rb") as stream:
@@ -237,10 +240,11 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prep
 
         prepared = _profile_inputs(prepared, gates)
     lookback = config["imbalance_dp_pilot"]["lookback_minutes"]
-    prepared["xbid_market"] = WindowedMarket.from_database(
-        Path(config["_project_root"]) / config["xbid"]["database"],
-        prepared["days"][0], prepared["days"][-1], config["xbid"]["seed"])
-    prepared["xbid_market"].lookback_minutes = lookback
+    if not auction_only:
+        prepared["xbid_market"] = WindowedMarket.from_database(
+            Path(config["_project_root"]) / config["xbid"]["database"],
+            prepared["days"][0], prepared["days"][-1], config["xbid"]["seed"])
+        prepared["xbid_market"].lookback_minutes = lookback
     farm = config["plant"]["farm_id"]
     label = label or policy
     destination = output / f"farm_{farm}" / "runs" / label
@@ -257,9 +261,15 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prep
                     print(message, flush=True)
             MatchedDPReplay(config, prepared, "integrated", destination, resume=destination.exists(), progress=progress).run()
     summary, daily = audit_arm(destination, skipped_auctions=receipt["skipped_auctions"])
-    audit_proxy_fills(destination)
     if list(daily.index) != receipt["days"]:
         raise ValueError(f"{policy} audited dates differ from the preflight")
+    if auction_only:
+        if summary["XBID_gross_mwh"] != 0 or (destination / "csv/xbid_fills.csv").exists():
+            raise ValueError("Auction-only replay unexpectedly produced XBID fills")
+        print(f"{label} audited for {len(daily)} delivery days", flush=True)
+        return {"policy": label, "weight_eur_per_mwh": None, "lookback_minutes": None,
+                "xbid_surcharge_eur": 0., "net_eur_after_xbid_surcharge": summary["net_eur"], **summary}, daily
+    audit_proxy_fills(destination)
     fills = pd.read_csv(destination / "csv/xbid_fills.csv")
     provenance = json.loads((destination / "json/xbid_market.json").read_text())
     if provenance["lookback_minutes"] != lookback:

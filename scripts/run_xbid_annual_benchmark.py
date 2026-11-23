@@ -33,6 +33,7 @@ ARMS = {
     "four_auctions_xbid_greedy": ("k25", False, None, False, GATES),
     "stepped_intrinsic_30_rest_of_day": ("profit_dp", True, .30, True, GATES),
     "stepped_xbid_k25": ("k25", True, None, False, GATES),
+    "four_auctions_grid_tracking": ("auction_only", False, None, False, GATES),
 }
 OVERLAY = Path("outputs/italy_nord_gate_forecasts/predictions.parquet")
 # The preceding launcher prepared identical base and enhanced caches for the five-arm matrix.
@@ -42,6 +43,10 @@ FIVE_ARM_PREFLIGHT_SCRIPTS = (
 )
 SIX_ARM_PREFLIGHT_SCRIPTS = (
     "da61a1e2f6dd5ae871110ba5606dc72fe80c128c50d4e0aa6cabdb9a3136c63f",
+    "5e522f32410f18729a6717b0c740caf788dd84a3fa0351098bda52eb045e6df9",
+)
+FARM_SELECTION_PREFLIGHT_SCRIPTS = (
+    "ad0570c87c140458c674710b4945845bd2108eb9c3fcf16b4e5e4612a0194dc7",
     "5e522f32410f18729a6717b0c740caf788dd84a3fa0351098bda52eb045e6df9",
 )
 
@@ -185,7 +190,8 @@ def run_arm(data, output, farm, name, receipt, code):
         prepared_path=Path(cache["path"]), prepared=prepared, echo_progress=True, label=name)
     directory = output / f"farm_{farm}" / "runs" / name
     trades = pd.read_csv(directory / "csv/accepted_trades.csv", usecols=["auction"])
-    if not set(trades.auction).issubset(set(gates) | {"XBID"}):
+    allowed = set(gates) if policy == "auction_only" else set(gates) | {"XBID"}
+    if not set(trades.auction).issubset(allowed):
         raise ValueError(f"Unexpected auction for {name}")
     capacity = config["battery"]["capacity_mwh"]
     ratings = config["farms"][str(farm)]
@@ -201,7 +207,8 @@ def run_arm(data, output, farm, name, receipt, code):
 def report(output, rows):
     """Publish financial and physical deltas against each farm's greedy baselines."""
     frame = pd.DataFrame(rows)
-    for name in ("da_only_xbid_greedy", "four_auctions_xbid_greedy", "stepped_xbid_k25"):
+    for name in ("da_only_xbid_greedy", "four_auctions_xbid_greedy", "stepped_xbid_k25",
+                 "four_auctions_grid_tracking"):
         baseline = frame[frame.policy.eq(name)].set_index("farm")
         for measure in ("net_eur_after_xbid_surcharge", "net_eur_per_mw_ac_pv_year",
                         "imbalance_pct_pv", "curtailment_pct_pv", "wear_eur"):
@@ -231,7 +238,7 @@ def main():
     code = _fingerprint([shared_code, file_sha256(Path(__file__)),
                          file_sha256(Path(__file__).with_name("run_xbid_imbalance_dp_pilot.py"))])
     compatible_preflights = {code, *(_fingerprint([shared_code, *scripts]) for scripts in (
-        FIVE_ARM_PREFLIGHT_SCRIPTS, SIX_ARM_PREFLIGHT_SCRIPTS))}
+        FIVE_ARM_PREFLIGHT_SCRIPTS, SIX_ARM_PREFLIGHT_SCRIPTS, FARM_SELECTION_PREFLIGHT_SCRIPTS))}
     with batch_lock(output):
         check_coverage(configs, START, END)
         if args.mode == "preflight":
