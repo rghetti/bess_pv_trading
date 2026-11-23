@@ -1,4 +1,4 @@
-"""Preflight and replay the two-farm continuous annual XBID comparison."""
+"""Preflight and replay the continuous annual XBID comparison."""
 
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
@@ -39,6 +39,10 @@ OVERLAY = Path("outputs/italy_nord_gate_forecasts/predictions.parquet")
 FIVE_ARM_PREFLIGHT_SCRIPTS = (
     "bde80db83962b450e5b170642c1bb2514ad61c9203f68030a996d173ef39a1b9",
     "374cfc80cff2db4aa1fedfadf9be0c16ff0bd00d3bf5dd139b98d2edc6f3ba1a",
+)
+SIX_ARM_PREFLIGHT_SCRIPTS = (
+    "da61a1e2f6dd5ae871110ba5606dc72fe80c128c50d4e0aa6cabdb9a3136c63f",
+    "5e522f32410f18729a6717b0c740caf788dd84a3fa0351098bda52eb045e6df9",
 )
 
 
@@ -210,11 +214,15 @@ def main():
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--mode", choices=("preflight", "run"), required=True)
+    parser.add_argument("--farms", type=int, choices=(*FARMS, 1), nargs="+", default=FARMS)
     args = parser.parse_args()
+    farms = list(args.farms)
+    if len(set(farms)) != len(farms):
+        parser.error("Each farm must appear only once")
     data, output = args.data_root.resolve(), args.output.resolve()
-    configs = {farm: study_config(data, farm) for farm in FARMS}
-    pins = pinned_price_sources(configs[FARMS[0]])
-    pins["xbid_sha256"] = file_sha256(data / configs[FARMS[0]]["xbid"]["database"])
+    configs = {farm: study_config(data, farm) for farm in farms}
+    pins = pinned_price_sources(configs[farms[0]])
+    pins["xbid_sha256"] = file_sha256(data / configs[farms[0]]["xbid"]["database"])
     pins["enhanced_da_sha256"] = file_sha256(data / OVERLAY)
     expected = json.loads((data / OVERLAY.with_name("manifest.json")).read_text())["predictions_sha256"]
     if pins["enhanced_da_sha256"] != expected:
@@ -222,24 +230,27 @@ def main():
     shared_code = source_sha256()
     code = _fingerprint([shared_code, file_sha256(Path(__file__)),
                          file_sha256(Path(__file__).with_name("run_xbid_imbalance_dp_pilot.py"))])
-    compatible_preflight = _fingerprint([shared_code, *FIVE_ARM_PREFLIGHT_SCRIPTS])
+    compatible_preflights = {code, *(_fingerprint([shared_code, *scripts]) for scripts in (
+        FIVE_ARM_PREFLIGHT_SCRIPTS, SIX_ARM_PREFLIGHT_SCRIPTS))}
     with batch_lock(output):
         check_coverage(configs, START, END)
         if args.mode == "preflight":
-            with ProcessPoolExecutor(max_workers=2, mp_context=get_context("spawn"), initializer=initialize_worker) as pool:
-                pending = [pool.submit(prepare_farm, data, output, farm, pins, code) for farm in FARMS]
-                receipts = [job.result() for job in pending]
+            with ProcessPoolExecutor(max_workers=min(2, len(farms)), mp_context=get_context("spawn"),
+                                     initializer=initialize_worker) as pool:
+                pending = [pool.submit(prepare_farm, data, output, farm, pins, code) for farm in farms]
+                for job in pending:
+                    job.result()
             _atomic_json(output / "preflight.json", {"status": "complete", "source_pins": pins,
-                                                    "code_sha256": code, "farms": list(FARMS)})
+                                                    "code_sha256": code, "farms": farms})
             return
         ready = json.loads((output / "preflight.json").read_text())
         preflight_code = ready.get("code_sha256")
-        if (preflight_code not in {code, compatible_preflight}
+        if (preflight_code not in compatible_preflights
                 or ready != {"status": "complete", "source_pins": pins,
-                             "code_sha256": preflight_code, "farms": list(FARMS)}):
-            raise ValueError("Run requires matching completed preflight for both farms")
+                             "code_sha256": preflight_code, "farms": farms}):
+            raise ValueError("Run requires matching completed preflight for the selected farms")
         all_rows = []
-        for farm in FARMS:
+        for farm in farms:
             receipt = prepare_farm(data, output, farm, pins, preflight_code)
             manifest = output / f"farm_{farm}" / "study.json"
             _atomic_json(manifest, {"status": "running", "workers": len(ARMS), "arms": list(ARMS)})
@@ -251,7 +262,7 @@ def main():
             all_rows.extend(rows)
             _atomic_json(manifest, {"status": "complete", "arms": list(ARMS)})
         report(output, all_rows)
-        _atomic_json(output / "study.json", {"status": "complete", "farms": list(FARMS)})
+        _atomic_json(output / "study.json", {"status": "complete", "farms": farms})
 
 
 if __name__ == "__main__":
