@@ -220,13 +220,15 @@ class MatchedDPReplay(ContinuousReplay):
         return super()._events()
 
 
-def run_policy(policy, base_config, output, receipt, *, prepared_path=None, echo_progress=False, label=None):
+def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prepared=None,
+               echo_progress=False, label=None):
     config = deepcopy(base_config)
     weight = WEIGHTS[policy]
     config["imbalance_dp_pilot"]["weight"] = weight
     config["xbid"]["adviser_policy"] = "dispatch_residual" if weight is None else "forecast_reservation"
-    with (prepared_path or output / "prepared.pkl").open("rb") as stream:
-        prepared = pickle.load(stream)
+    if prepared is None:
+        with (prepared_path or output / "prepared.pkl").open("rb") as stream:
+            prepared = pickle.load(stream)
     if prepared["input_fingerprint"] != receipt["input_fingerprint"]:
         raise ValueError(f"Prepared inputs changed for {policy}")
     gates = config["gme_oracle_experiment"]["participating_auctions"]

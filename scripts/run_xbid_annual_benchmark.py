@@ -32,8 +32,14 @@ ARMS = {
     "da_only_xbid_greedy": ("k25", False, None, False, ["DA"]),
     "four_auctions_xbid_greedy": ("k25", False, None, False, GATES),
     "stepped_intrinsic_30_rest_of_day": ("profit_dp", True, .30, True, GATES),
+    "stepped_xbid_k25": ("k25", True, None, False, GATES),
 }
 OVERLAY = Path("outputs/italy_nord_gate_forecasts/predictions.parquet")
+# The preceding launcher prepared identical base and enhanced caches for the five-arm matrix.
+FIVE_ARM_PREFLIGHT_SCRIPTS = (
+    "bde80db83962b450e5b170642c1bb2514ad61c9203f68030a996d173ef39a1b9",
+    "374cfc80cff2db4aa1fedfadf9be0c16ff0bd00d3bf5dd139b98d2edc6f3ba1a",
+)
 
 
 def study_config(data, farm):
@@ -158,9 +164,21 @@ def run_arm(data, output, farm, name, receipt, code):
     settings["annual_code_sha256"] = code
     if cap is not None:
         settings["required_reduction_fraction"] = cap
-    cache = receipt["caches"]["enhanced" if stepped else "base"]
-    totals, daily = run_policy(policy, config, output, {**receipt, "input_fingerprint": cache["input_fingerprint"]},
-        prepared_path=Path(cache["path"]), echo_progress=True, label=name)
+    cache = receipt["caches"]["enhanced" if stepped and cap is not None else "base"]
+    prepared = None
+    input_fingerprint = cache["input_fingerprint"]
+    if stepped and cap is None:
+        # Construct price paths from the original annual forecasts for stepped K25.
+        with Path(cache["path"]).open("rb") as stream:
+            prepared = pickle.load(stream)
+        if prepared["input_fingerprint"] != input_fingerprint:
+            raise ValueError("Stepped K25 requires the preflighted original inputs")
+        calibration = prepare_curves(config, prepared, prior_before=date(2026, 1, 1))
+        prepared["provenance"]["auction_price_calibration"] = calibration
+        input_fingerprint = _fingerprint({"baseline": input_fingerprint, "calibration": calibration})
+        prepared["input_fingerprint"] = input_fingerprint
+    totals, daily = run_policy(policy, config, output, {**receipt, "input_fingerprint": input_fingerprint},
+        prepared_path=Path(cache["path"]), prepared=prepared, echo_progress=True, label=name)
     directory = output / f"farm_{farm}" / "runs" / name
     trades = pd.read_csv(directory / "csv/accepted_trades.csv", usecols=["auction"])
     if not set(trades.auction).issubset(set(gates) | {"XBID"}):
@@ -179,7 +197,7 @@ def run_arm(data, output, farm, name, receipt, code):
 def report(output, rows):
     """Publish financial and physical deltas against each farm's greedy baselines."""
     frame = pd.DataFrame(rows)
-    for name in ("da_only_xbid_greedy", "four_auctions_xbid_greedy"):
+    for name in ("da_only_xbid_greedy", "four_auctions_xbid_greedy", "stepped_xbid_k25"):
         baseline = frame[frame.policy.eq(name)].set_index("farm")
         for measure in ("net_eur_after_xbid_surcharge", "net_eur_per_mw_ac_pv_year",
                         "imbalance_pct_pv", "curtailment_pct_pv", "wear_eur"):
@@ -201,8 +219,10 @@ def main():
     expected = json.loads((data / OVERLAY.with_name("manifest.json")).read_text())["predictions_sha256"]
     if pins["enhanced_da_sha256"] != expected:
         raise ValueError("Enhanced forecast archive checksum differs from its export manifest")
-    code = _fingerprint([source_sha256(), file_sha256(Path(__file__)),
+    shared_code = source_sha256()
+    code = _fingerprint([shared_code, file_sha256(Path(__file__)),
                          file_sha256(Path(__file__).with_name("run_xbid_imbalance_dp_pilot.py"))])
+    compatible_preflight = _fingerprint([shared_code, *FIVE_ARM_PREFLIGHT_SCRIPTS])
     with batch_lock(output):
         check_coverage(configs, START, END)
         if args.mode == "preflight":
@@ -213,11 +233,14 @@ def main():
                                                     "code_sha256": code, "farms": list(FARMS)})
             return
         ready = json.loads((output / "preflight.json").read_text())
-        if ready != {"status": "complete", "source_pins": pins, "code_sha256": code, "farms": list(FARMS)}:
+        preflight_code = ready.get("code_sha256")
+        if (preflight_code not in {code, compatible_preflight}
+                or ready != {"status": "complete", "source_pins": pins,
+                             "code_sha256": preflight_code, "farms": list(FARMS)}):
             raise ValueError("Run requires matching completed preflight for both farms")
         all_rows = []
         for farm in FARMS:
-            receipt = prepare_farm(data, output, farm, pins, code)
+            receipt = prepare_farm(data, output, farm, pins, preflight_code)
             manifest = output / f"farm_{farm}" / "study.json"
             _atomic_json(manifest, {"status": "running", "workers": len(ARMS), "arms": list(ARMS)})
             print(f"Farm {farm} | starting {len(ARMS)} annual strategies in parallel", flush=True)
