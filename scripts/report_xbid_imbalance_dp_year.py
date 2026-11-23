@@ -86,7 +86,9 @@ def audited_quarter(directory, quarter, days):
     return quarter_rows, daily_rows
 
 
-def combine(root, output, wait):
+def combine(root, output, wait, xbid_surcharge=None):
+    if xbid_surcharge is not None and (not np.isfinite(xbid_surcharge) or xbid_surcharge < 0):
+        raise ValueError("XBID surcharge must be finite and nonnegative")
     directories = [study_root(root, quarter) for quarter, _, _ in QUARTERS]
     if wait:
         wait_for_audits(directories)
@@ -113,6 +115,23 @@ def combine(root, output, wait):
     annual["net_delta_vs_k25_eur"] = annual.net_eur - annual.loc["k25", "net_eur"]
     annual["delta_vs_k25_eur_per_mw_battery_year"] = annual.net_delta_vs_k25_eur / assets.battery_power_mw.iloc[0]
     output.mkdir(parents=True, exist_ok=True)
+    if xbid_surcharge is not None:
+        # Audited gross volume already counts each executed buy and sell leg.
+        # Net cash already includes GME charges, so deduct only the surcharge.
+        for frame in (quarter_frame, annual):
+            frame["xbid_surcharge_eur_per_mwh"] = xbid_surcharge
+            frame["xbid_surcharge_eur"] = frame.XBID_gross_mwh * xbid_surcharge
+            frame["net_eur_after_xbid_surcharge"] = frame.net_eur - frame.xbid_surcharge_eur
+        annual["net_after_surcharge_eur_per_mw_ac_pv_year"] = (
+            annual.net_eur_after_xbid_surcharge / assets.pv_installed_mw_ac.iloc[0])
+        annual["net_delta_after_surcharge_vs_k25_eur"] = (
+            annual.net_eur_after_xbid_surcharge - annual.loc["k25", "net_eur_after_xbid_surcharge"])
+        annual["delta_after_surcharge_eur_per_mw_battery_year"] = (
+            annual.net_delta_after_surcharge_vs_k25_eur / assets.battery_power_mw.iloc[0])
+        quarter_frame.to_csv(output / "audited_quarterly_xbid_fee.csv", index=False)
+        annual.to_csv(output / "audited_year_xbid_fee.csv")
+        print(f"Applied a {xbid_surcharge:g} EUR/MWh XBID surcharge to every audited fill in {output}", flush=True)
+        return
     quarter_frame.to_csv(output / "audited_quarterly.csv", index=False)
     daily_frame.to_csv(output / "audited_daily.csv", index=False)
     annual.to_csv(output / "audited_year.csv")
@@ -124,8 +143,10 @@ def main():
     parser.add_argument("--input-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--wait", action="store_true")
+    parser.add_argument("--xbid-surcharge-eur-per-mwh", type=float,
+                        help="Deduct this additional charge per executed MWh and write fee-adjusted totals")
     args = parser.parse_args()
-    combine(args.input_root, args.output, args.wait)
+    combine(args.input_root, args.output, args.wait, args.xbid_surcharge_eur_per_mwh)
 
 
 if __name__ == "__main__":
