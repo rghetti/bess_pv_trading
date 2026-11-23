@@ -29,7 +29,7 @@ def prepare_curves(config, prepared, *, prior_before=None):
     fits = {}
     start = settings.get("calibration_start", "2025-10-01")
     gates = {}
-    for daily in prepared["days_data"].values():
+    for day, daily in prepared["days_data"].items():
         for gate in daily["schedule"]:
             if prior_before is None or pd.Timestamp(day).date() >= prior_before:
                 gates.setdefault(gate.auction, gate)
