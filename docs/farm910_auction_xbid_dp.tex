@@ -1,0 +1,569 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[a4paper,margin=25mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,tabularx,array}
+\usepackage{siunitx}
+\usepackage[round,authoryear]{natbib}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\hypersetup{
+  pdftitle={Price-contingent auction bidding and imbalance-aware rolling intrinsic trading for a photovoltaic battery plant in Italy},
+  pdfsubject={Market design, Chronos-2 auction forecasting, and dynamic programming for continuous intraday trading},
+  pdfkeywords={battery storage, Italy, NORD, XBID, Chronos-2, dynamic programming}
+}
+\sisetup{group-separator={,},group-minimum-digits=4}
+\DeclareMathOperator{\clip}{clip}
+\DeclareMathOperator{\argmax}{arg\,max}
+\newcommand{\pos}[1]{\left[#1\right]_+}
+\newcommand{\eur}{\mathrm{EUR}}
+\newcommand{\MWh}{\mathrm{MWh}}
+\newcommand{\MW}{\mathrm{MW}}
+\newcommand{\ev}{\mathbb{E}}
+\newcommand{\gate}[1]{\mathrm{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setlength{\emergencystretch}{1.25em}
+
+\title{Price-contingent auction bidding and imbalance-aware rolling intrinsic trading for a photovoltaic battery plant in Italy}
+\author{}
+\date{23 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A photovoltaic plant with battery storage can revise the same electricity delivery through successive auctions and continuous intraday trading. We describe a closed-loop replay for an anonymized plant in Italy's NORD zone. The day-ahead and first intraday auctions use stepped bids whose volumes are optimized over clearing-price scenarios derived from gate-aligned Chronos-2 forecasts. The second and third intraday auctions use quantity orders and the information available at their own gates. A continuous adviser optimizes lot-sized buybacks and sales against a phase-filtered, decaying proxy for executable depth constructed from historical GME trades. An approximate dynamic program values each available action through the battery state it leaves for later deliveries. It combines execution cash, throughput wear, a soft inventory target, and a reward for reducing forecast imbalance, subject to a product-level limit on adverse changes in imbalance. The article sets out the information structure, price features, market calendar, plant equations, Bellman recursion, numerical approximation, and realized accounting. A completed July pilot illustrates the trade-offs among profit, imbalance, curtailment, and wear. The annual protocol uses a stronger inventory penalty and a shorter auction publication procedure and is evaluated separately.
+\end{abstract}
+
+\noindent\textbf{Keywords} electricity markets, intraday auctions, photovoltaic generation, battery storage, price-calibrated bidding, rolling intrinsic, dynamic programming.
+
+\section{Introduction}
+
+A purchase or sale in a wholesale electricity market is a commitment to deliver or take energy in a future product. The portfolio position after several markets is the signed sum of those transactions. A photovoltaic (PV) producer faces a mismatch whenever its eventual metered energy differs from that position. A battery energy storage system (BESS) can absorb a surplus, supply a shortfall, or move energy between products. Its current use changes how much flexibility is available later. Market forecasts, delivery exposure, the point of interconnection, and remaining battery energy therefore matter at the same time.
+
+We study that coupling at an anonymized, AC-coupled PV--battery plant in northern Italy. The policy has two decision layers. The auction layer chooses limit prices with associated energy quantities at the day-ahead (DA) and first intraday auction (IDA1) gates, and signed quantities at IDA2 and IDA3. The continuous layer sees the resulting portfolio and can rebalance it using currently eligible liquidity. The final control layer tracks the binding grid position and settles any departure. \Cref{fig:architecture} shows which outputs are passed between layers.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=6mm and 8mm,
+  block/.style={draw=black!60, rounded corners=2pt, align=center, text width=35mm,
+    inner xsep=3pt, inner ysep=7pt, font=\small},
+  arrow/.style={-{Latex[length=2mm]}, semithick}
+]
+\node[block] (inputs) {Gate-aligned prices\\and PV forecasts};
+\node[block,right=of inputs] (auctions) {Auction optimizer\\stepped or quantity};
+\node[block,right=of auctions] (ledger) {Auction awards and\\continuous positions};
+\node[block,below=of ledger] (control) {Physical grid tracker\\and settlement};
+\node[block,below=of auctions] (advisor) {XBID adviser\\K25 or lot-based DP};
+\node[block,below=of inputs] (prints) {Recent historical\\execution legs};
+\draw[arrow] (inputs) -- (auctions);
+\draw[arrow] (auctions) -- (ledger);
+\draw[arrow] (prints) -- (advisor);
+\draw[arrow] ([xshift=-10mm]ledger.south) -- ([xshift=4mm]advisor.north);
+\draw[arrow] ([xshift=10mm]advisor.north) -- ([xshift=-4mm]ledger.south);
+\draw[arrow] (ledger) -- (control);
+\draw[arrow] (control) -- ([yshift=-3mm]control.south) -|
+  node[pos=.25,below,font=\scriptsize] {observed battery energy} (advisor.south);
+\end{tikzpicture}
+\caption{The auction optimizer commits orders at the designated gates. The XBID adviser can change the binding position through simulated fills. Delivered power and observed battery energy close the loop.}
+\label{fig:architecture}
+\end{figure}
+
+Sequential bidding under uncertainty has been studied with stochastic programs in multi-auction electricity markets \citep{wozabal2020}. Backward approximate dynamic programming has also been used for renewable producers with storage, including wind plants with a battery and hydrogen storage \citep{finnah2021}. Our plant has one battery and an existing portfolio of auction commitments. At a given continuous cutoff the prices, PV path and eligible quantity ladders are held fixed, leaving battery energy as the state of a deterministic, finite-horizon control problem. This makes the approximation and its limitations transparent. In particular, it is possible to value a change in imbalance alongside cash earned in the continuous market.
+
+Rolling-intrinsic benchmarks have been applied to jointly valuing day-ahead and intraday access \citep{oeltz2025}. \citet{schaurecker2026} use order-book information in a high-frequency storage backtest and show how dynamic programming can accelerate trading decisions. \citet{semmelmann2026} distinguish forecast-driven trades from a battery backstop for distressed close-outs. \citet{yu2026} forecast probabilistic continuous-market price indices from order-book information. These studies motivate separate treatment of forecast formation, executable pricing, battery state and settlement. The policy here uses auction forecast distributions, realized-transaction proxies for continuous depth, and an explicit PV-delivery obligation. Its case-study results concern this combination.
+
+\section{Italian market and replay clocks}
+\label{sec:market}
+
+\subsection{Zones, products and commitments}
+
+Gestore dei Mercati Energetici (GME) operates the Italian wholesale electricity markets. The day-ahead auction is the \emph{Mercato del Giorno Prima} (MGP). The \emph{Mercato Infragiornaliero} (MI) includes three intraday auctions, MI-A1, MI-A2 and MI-A3, and the MI-XBID continuous market. We call the auctions DA and IDA1--IDA3. The study uses the NORD zonal clearing price. Accepted auction quantities are valued at the zonal clearing price of the corresponding product. Each continuous execution has its own trade price. The commercial position, the actual exchange at the grid connection, and the imbalance settlement are distinct ledger quantities. The settlement data are quarter-hourly Terna NORD imbalance prices \citep{ternasettlement}.
+
+Let $D$ be a local delivery date in \texttt{Europe/Rome}. Products are identified by UTC start times between successive local midnights. All modelled products are 15 minutes, including the day-ahead products following the 15-minute SDAC go-live for delivery on 1 October 2025 \citep{sdac2025}. A regular day contains 96 products. The spring and autumn clock changes produce 92 and 100 products, respectively. Local wall time defines the market phases and delivery scope. UTC instants define chronology and distinguish the two occurrences of a repeated local quarter-hour.
+
+\subsection{Auctions and continuous phases}
+
+\Cref{tab:market-events} gives the normal schedule and the replay's information cutoffs. The MGP order-entry session opens at 08:00 on $D-9$. The three intraday auction sessions normally open at 12:55 on $D-1$, with different closing times. The replay cutoff is 15 minutes before each auction deadline. Result times are the clocks used to introduce the historical clearing curve into the replay. GME gives 13:05 as an earliest time for final MGP results, and 13:30 is a replay convention. The three intraday result clocks represent the scheduled latest times in the technical rules. A wholly unavailable auction is skipped in the benchmark. Unexpected missing products in an otherwise available auction fail input validation. Cancellation discovery and unscheduled delays would require original contemporaneous event records for a prospective reconstruction. Timing follows GME's applicable revisions \citep{gme2025timing,gme2026timing}.
+
+\begin{table}[htbp]
+\centering
+\caption{Normal auction sequence for delivery day $D$. Times are Italian local time.}
+\label{tab:market-events}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Auction & Day & Replay cutoff & Gate closes & Result clock and deliveries \\
+\midrule
+DA / MGP   & $D-1$ & 11:45 & 12:00 & 13:30 replay convention, whole day \\
+IDA1 / MI-A1 & $D-1$ & 14:45 & 15:00 & 15:30, whole day \\
+IDA2 / MI-A2 & $D-1$ & 21:45 & 22:00 & 22:30, whole day \\
+IDA3 / MI-A3 & $D$   & 09:45 & 10:00 & 10:30, products from 12:00 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The following open intervals apply to the products of a particular delivery day. Phase I opens at 15:30 on $D-1$, following IDA1, and closes at 21:40. Phase II opens at 22:30 on $D-1$. For morning deliveries it ends at each product's own gate. For deliveries from noon it stops at 09:40 on $D$. Phase III reopens the noon-to-midnight products at 10:30 on $D$ and ends at each product's own gate. Thus all of $D$'s products are suspended between 21:40 and 22:30 on $D-1$. The 09:40--10:30 suspension applies to the afternoon products, while morning products follow their ordinary product gates. Other delivery dates are evaluated against their own phase clocks. Each active interval includes its opening instant and excludes its closing instant \citep{gme2025timing,gme2026timing}.
+
+The ordinary product gate in this replay is 60 minutes before delivery until the change to 30 minutes. The first quarter-hour subject to the new rule starts at 10:45 on 14 January 2026. The corresponding cutoff is 10:15 on that day. The replay also closes the relevant phase on 31 January 2026 at 13:00 if that is earlier than the normal product gate, following the TIDE migration timetable. The NORD trade archive supplies one executable proxy per product. Border-specific transfer capacities, queue status and a separate split of books are outside that representation \citep{gme2026transition,gme2026tide}.
+
+The simulator orders auction decisions and results, control issuance, delivery observations and settlement on a single UTC event clock. At the start of a quarter, the tracker locks the current grid target. Continuous corrections at that decision time consider subsequent products. At the end of delivery, realized PV becomes available and the simulator advances the physical state and books imbalance. Events for tomorrow's auctions may occur while today's plant is operating. A trade for tomorrow enters tomorrow's product book. Its contract cannot change today's grid target.
+
+\section{Plant, physical state and settlement}
+\label{sec:plant}
+
+\subsection{Asset assumptions and units}
+
+Farm 910 is represented as 6.638 MW of AC PV and a battery rated at 5 MWh and 2.5 MW. The assumed interconnection can import or export up to 6.638 MW. These asset ratings parameterize the simulation. In particular, the symmetric interconnection is a modelling assumption. There is no local load. The battery can charge from PV or net import at the common connection. Ancillary services and fixed ownership costs are outside the operating-profit measure. The state of charge (SOC) is stored energy divided by nameplate energy. The hard range of 7--93\% corresponds to 0.35--4.65 MWh. We use zero hourly self-discharge, $\eta_c=\eta_d=\sqrt{0.9}$, and fixed storage capacity with a cost per unit of throughput. Both efficiency factors are AC-to-stored-energy conventions in the appropriate direction.
+
+For quarter $t$, let $h=0.25$ hours, $E_t$ be the energy at its start, $v_t$ the available PV power, $c_t$ and $d_t$ charging and discharging powers, $u_t$ curtailed PV power, and $g_t$ net grid power. Positive $g_t$ is export. A market position $B_t$ is energy in MWh, positive for a sale. The basic plant equations are
+\begin{align}
+ E_{t+1} &= (1-\rho)^h E_t + h\left(\eta_c c_t-d_t/\eta_d\right), \label{eq:storage}\\
+ g_t &= v_t-u_t+d_t-c_t,\qquad 0\le u_t\le v_t, \label{eq:grid}\\
+ \underline E &\le E_t\le\overline E,\qquad
+ -P^{\rm imp}\le g_t\le P^{\rm exp}, \label{eq:bounds}\\
+ 0\le c_t &\le P^{B}m_t,\qquad
+ 0\le d_t\le P^{B}(1-m_t),\qquad m_t\in\{0,1\}.
+ \label{eq:exclusive}
+\end{align}
+Here $\rho=0$ and $P^B$ is the battery power rating. Equation~\eqref{eq:exclusive} models the hardware's mutually exclusive operating modes in the auction optimization. The continuous DP obtains the same exclusivity from the sign of its tracking response.
+
+\subsection{Wear, imbalance and accounting}
+
+The throughput charge is $\kappa h(c_t+d_t)$. The parameter is derived from an illustrative pack replacement cost $R$, effective reference life $N_{\rm ref}$ and reference depth of discharge $d_{\rm ref}$. One reference cycle takes $d_{\rm ref}E^{\rm nom}/\eta_c$ from the AC bus and returns $d_{\rm ref}E^{\rm nom}\eta_d$ to it. Accordingly
+\begin{equation}
+ \kappa=\frac{R}{N_{\rm ref}d_{\rm ref} E^{\rm nom}(1/\eta_c+\eta_d)}
+ \simeq 15.017\ \eur/\MWh .
+ \label{eq:wear}
+\end{equation}
+The inputs are a 2025 stationary-storage pack proxy of USD~70/kWh, a 9 December 2025 exchange rate of USD~1.1637 per euro, 2,500 reference cycles at 80\% depth of discharge to 80\% residual capacity, zero salvage, and zero additional replacement charges. The pack-price survey and the reference manufacturer specification provide illustrative cost and lifetime inputs \citep{bnef2025,victronlfp}. This is a marginal modelling cost with no ageing-driven change to $E^{\rm nom}$ or hard cycling limit in the four-arm study. Equivalent full cycles (EFC) are computed as $\sum_t h(c_t+d_t)/(2E^{\rm nom})$.
+
+An imbalance is realized grid energy minus the final binding position $B_t^{\rm final}$. A positive value is excess export relative to the position and a negative value is a shortfall. With $r_t=hg_t-B_t^{\rm final}$, realized imbalance cash is $\pi_t^{\rm imb}r_t$ using the aligned Terna price. Separate prices for the two directions would give $\pi^+_t\pos{r_t}-\pi^-_t\pos{-r_t}$. In this study the NORD settlement series supplies the single realized price. Missing or misaligned prices fail validation. The optimizer uses only its planning costs for imbalance and inventory. Operating profit equals auction cash plus XBID cash plus imbalance cash, less throughput wear, transaction fees and configured import charges. The modeled import charge is zero.
+
+GME's variable market fee is applied to gross monthly MWh on both sides. The assumed incremental rates for successive bands, in EUR/MWh, are $0$ for the first 20,000 MWh, $0.04$ up to 1 million MWh, $0.03$ up to 10 million MWh, and $0.02$ beyond \citep{gmefees}. If $F_m$ is the integrated tariff in submission month $m$, the charge on additional volume $\Delta V$ from current volume $V$ is $F_m(V+\Delta V)-F_m(V)$. The study assumes a single-plant operator, zero other portfolio throughput, and a common historical tariff structure. No standalone exchange membership, ACER reporting, or ad hoc fee of 0.10 EUR/MWh is added. The monthly meter consumes executed volumes only. Step-award fees are booked after clearing from the executed legs, with the submission time retained. Quantity fees are booked once when the quantity binds. XBID fees are booked on simulated fills. In the completed illustration all four arms remain in the initial exemption band.
+
+\section{Forecasts and information sets}
+\label{sec:forecasts}
+
+\subsection{PV available power}
+
+The auction optimizer and XBID adviser receive a deterministic quarter-hour forecast of available AC PV. A temporal convolutional network provides the Farm~910 forecast. The fitted artifact uses 48-hour sequences at four nominal daily issue cycles (00, 06, 12 and 18 UTC), with an assumed six-hour weather release lag. The preprocessor uses global horizontal irradiance, the archive's direct-radiation channel, temperature, two 10 m wind components, sinusoidal encodings of hour, annual phase, month and issue cycle, and forecast lead. Hourly radiation is interpreted as an interval mean and assigned to the corresponding four quarters. A forecast is constructed from an eligible weather issue and the applicable lead for each requested delivery quarter. The replay pins the weather cutoff to 29 September 2026 at 13:45 Italian local time for requests from 14:00 that day onward to bridge the archive tail. It records the selected weather vintage and that exception.
+
+At delivery the simulation reads a reviewed AC power series. It uses measured values where retained and approved historical-irradiance physical-model or night-zero replacements for selected records. We call this scoring series realized PV and treat the metrics as simulated delivery performance. Missing reviewed targets cause input validation to fail. The PV model was selected retrospectively on inspected 2026 validation data, and the artifact was released after the replay period. At each decision the issue-time restriction applies to the weather inputs. Model selection and the target substitutions nevertheless limit a claim of untouched prospective validation. Within each stepped auction solve all price scenarios share the same PV path.
+
+\subsection{Auction forecast design}
+
+Chronos-2 is a pretrained probabilistic time-series model that can condition on related series and covariates through time and group attention \citep{chronos2025}. We use frozen weights without auction-specific fine-tuning. Each request forecasts one target auction's zonal price curve for a delivery day, conditional on the historical series of that same auction and the features known or assumed available by the decision. The typical context spans 28 delivery days, equivalent to 2,688 quarter-hours for a full-day target and 1,344 afternoon observations for an IDA3 target before accounting for clock changes or masks. Context masks preserve the distinction between an auction cancellation and a genuine zero price. The output is in EUR/MWh with quantiles $0.1,0.2,\ldots,0.9$. For a point forecast the optimizer reads the stored 0.5 quantile. The median, the step-price quantiles and the simulated clearing paths play different roles.
+
+Let $a$ be the decision auction and $b$ a target auction with a gate at or after $a$. The archive keys $\widehat q_{\gamma}(D,a,b,t)$ by delivery day, decision gate, target auction and UTC product. It checks the exact decision timestamp and all required products. A published price, when needed in the replay ledger, comes from the realized GME curve. An auction with no forecast coverage at a required gate fails the forecast adapter. The optimizer consumes 10 possible gate--target combinations. \Cref{tab:feature-matrix} records the actual market feature blocks in the annual archive.
+
+\begin{table}[htbp]
+\centering
+\caption{Auction-forecast feature variants in the original archive through 17 August 2026. Every populated cell includes the same power-data feature family and the target's own price history. A denotes other auction prices, G gas VWAP and X XBID VWAP. The extension from 18 August uses A+X for every available pair.}
+\label{tab:feature-matrix}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Decision gate & DA target & IDA1 target & IDA2 target & IDA3 target \\
+\midrule
+DA   & A+G+X & A+G+X & A+G+X & A+G+X \\
+IDA1 & --- & A+G+X & A+G+X & A+X \\
+IDA2 & --- & --- & A+X & A+G+X \\
+IDA3 & --- & --- & --- & A+X \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Power covariates.}
+The common features use NORD zonal load, aggregate generation forecasts, solar, onshore wind, run-of-river hydro, reservoir hydro and gas-fired generation. The lookups use the relevant source interval in MW and restrict it by a gate-availability timestamp. Where this timestamp is missing, the archive uses retrospective deadline assumptions. The actuals assumption is one hour after the interval ends. The load forecast fallback deadline is 10:00 on the preceding local day, and the corresponding generation, solar and wind fallback deadlines are 18:00. A further eligibility rule withholds delivery-day generation, solar and wind forecasts before IDA2. Load, solar and onshore wind histories prefer released actuals and use the eligible corresponding forecasts to fill missing history. Short, bounded gaps up to 120 minutes can be interpolated between available neighbours. The generation forecast feeds its own history. Run-of-river hydro, reservoir hydro and gas-fired generation are past-only channels. Offshore wind is excluded from this feature family because the pinned snapshot lacks usable observations. A power channel with no usable future forecast is passed as past-only. The auction price requests omit separate weekday, holiday and historical-spread features.
+
+\paragraph{Other auction prices.}
+Each other auction contributes one aligned price channel when included. The channel combines available historical clearing curves with any already published curve for the target delivery day. For example, an IDA1-gate request can include the published DA curve for that day. At DA, the same day's later auction prices stay masked. Cancelled auctions stay masked by product. This channel contains actual published values and availability masks. Later auctions are predicted directly as prices, including when an earlier auction price is used as a covariate.
+
+\paragraph{Electricity and gas trading covariates.}
+XBID price input is an offer-side volume-weighted average price (VWAP) for each NORD quarter-hour. For $D-1$ and $D$ the cumulative snapshot includes trades through the gate cutoff. For older products a final value is used only when its contributing executions are available by the gate. Gas uses a gas-day VWAP from archived accepted gas offers, aligned to gas delivery days beginning at 06:00 local. Recent gas days $D-2$, $D-1$ and $D$ use gate snapshots. Older gas aggregates require the source archive for the gas day, seven preceding days and the following day. That rule allows for contracts recorded before or after their gas delivery date. The VWAP is $\sum_i p_i w_i/\sum_i w_i$ over eligible offer-side rows with recorded quantities $w_i$. An execution may contribute an offer-side record from both counterparties. The resulting statistic is a weighted price feature with an offer-side volume denominator. Recorded zero prices stay observable. Missing rows, unavailable horizons and incomplete source windows are represented using native Chronos missing-value masks. In the model input, masked values are NaNs. The storage format's observed indicator is used to construct the mask.
+
+\paragraph{Version and retrospective scope.}
+The archive uses \texttt{chronos-forecasting} 2.3.2 and the frozen \texttt{amazon/chronos-2} revision listed in \cref{sec:repro}. It contains 276,960 product forecasts from 1 October 2025 through 30 September 2026, across 3,609 gate--target--day curves. The original feature selection minimized retrospective full-period MAE separately by gate and target. The extension uses a fixed A+X choice. Both the gate-aligned availability policy and latest-revision historical snapshots are retained for the study. A historical print is assumed visible to a live participant at its execution time. GME's public detailed archive is released with a delay \citep{gmearchive}. This setup defines a historical replay with vintage and selection limitations. The same forecasts are supplied across the strategy arms.
+
+\subsection{From marginal quantiles to a joint auction price curve}
+\label{sec:scenarios}
+
+At the DA or IDA1 gate the current auction needs a distribution over the entire delivery curve. The stored Chronos quantiles are marginal to products. To give the paths within-day persistence, we first sort the marginal quantile estimates, then approximate their dispersion by
+\begin{equation}
+ \sigma_t =
+ \max\!\left(1,\frac{\widehat q_{0.9,t}-\widehat q_{0.1,t}}
+ {\Phi^{-1}(0.9)-\Phi^{-1}(0.1)}\right) ,
+ \label{eq:sigma}
+\end{equation}
+where $\Phi$ is the standard normal distribution function and the floor is 1 EUR/MWh. Let $s_t$ be elapsed time in hours between successive UTC product starts. For each independent draw generate
+\begin{equation}
+ Z_1\sim N(0,1),\qquad
+ Z_t=\exp(-\beta s_t)Z_{t-1}+
+ \sqrt{1-\exp(-2\beta s_t)}\,\epsilon_t,\qquad
+ \epsilon_t\stackrel{\rm iid}{\sim}N(0,1).
+ \label{eq:prices}
+\end{equation}
+The implied correlation between products separated by $s$ hours is $\exp(-\beta s)$. Sixteen draws and their sign reversals give 32 equally weighted paths. In each path, the price is $\clip(\widehat q_{0.5,t}+\sigma_tZ_t,\,p_{\min},p_{\max})$ in the configured price range. Exact duplicate curves can be merged by adding their probabilities. Elapsed UTC hours preserve adjacency on clock-change days. The Gaussian shape approximates the conditional distribution. The spread uses the outer quantiles, while the candidate offer ticks use the central quantiles directly.
+
+For 2026, we fit $\beta$ separately by auction from actual clearing prices minus own-gate medians for deliveries from 1 October to 30 December 2025. Ordinary local days with a complete price curve are retained. The fit standardizes residuals by local product slot and minimizes squared error between off-diagonal empirical correlations and $\exp(-\beta s)$. The calibration retains 90 DA days and 87 IDA1 days, yielding $\beta_{\rm DA}=0.23646$ and $\beta_{\rm IDA1}=0.36531$ per hour. The Q4 2025 replay uses the same marginal forecast construction and a pre-specified one-hour correlation half-life for both auctions, $\beta=\ln 2$. This avoids calibrating the kernel on the Q4 evaluation dates. Chronos model selection and other retrospective inputs still follow the archival conventions above. The dependence model links products of the current auction only. Price levels for all future auctions in that solve are the medians forecast at the current gate.
+
+\section{Auction bids and state handoff}
+\label{sec:auction}
+
+\subsection{Stepped bids at DA and IDA1}
+
+At the $a$th auction gate, define the fixed energy position $B_t$ as accepted auction trades, filled continuous trades and any binding quantity orders still awaiting price publication. For the current stepped auction, build a price grid for each product $t$ from the 20th, 50th and 80th marginal quantiles rounded to EUR~0.01/MWh, clipped and deduplicated with the floor and cap. A sell step can use the floor and the interior ticks. A buy step can use the cap and the interior ticks. The configured DA range is $[-500,4000]$ EUR/MWh, with the floor changing to $-600$ from delivery on 29 May 2026. The IDA1 range is $[-9999,9999]$ EUR/MWh. These are the bounds used in the benchmark \citep{gme2026floor}.
+
+Let $x^+_{t,k}$ and $x^-_{t,k}$ be nonnegative sell and buy volumes at tick $p_{t,k}$. They have units of MWh and are continuous variables. A binary selector $z_t$ enforces a single direction for each native product with
+\begin{equation}
+ \sum_k x^+_{t,k}\le U^+_t z_t,\qquad
+ \sum_k x^-_{t,k}\le U^-_t(1-z_t).
+ \label{eq:bid-size}
+\end{equation}
+At DA the side limits are $hP^{\rm exp}$ and $hP^{\rm imp}$. At IDA1 they are capped by available headroom even in the event of a full award:
+\begin{equation}
+ U_t^+=\clip(hP^{\rm exp}-B_t,0,hP^{\rm exp}),\qquad
+ U_t^-=\clip(hP^{\rm imp}+B_t,0,hP^{\rm imp}).
+\end{equation}
+The modeled auction products in this study are all native quarters. For one scenario $s$ with clearing price $p_{s,t}$ the net current award is
+\begin{equation}
+ A_{s,t} =
+ \sum_k x^+_{t,k}\mathbf{1}\{p_{s,t}\ge p_{t,k}\}
+ -\sum_k x^-_{t,k}\mathbf{1}\{p_{s,t}\le p_{t,k}\}.
+ \label{eq:award}
+\end{equation}
+All volumes at the clearing tick are taken in this replay, a marginal fill fraction of one. Accepted energy receives the clearing price even when the bid tick is different. The indicators are fixed coefficients in the optimization since the scenario prices are inputs. For instance, two sell steps of 0.20 and 0.15 MWh at 60 and 90 EUR/MWh yield 0.20 MWh at a clearing price of 80 and 0.35 MWh at 100. The corresponding cash is 16 and 35 euros. The cumulative sell offer is nondecreasing in the clearing price and the cumulative buy demand is nonincreasing.
+
+\paragraph{Decision ownership and recourse.}
+One set of bid volumes is decided before the clearing curve is observed and shared over all scenarios. A subsequent branch represents publication of one possible price curve. The battery dispatch plan and hypothetical later auction quantities can depend on that branch, because the earlier award will already be known when those decisions arise. They are coupled across products by the battery dynamics and across auctions by their cumulative positions. At DA, for example, the model can value a future IDA1 purchase as an opportunity to reduce an award made under a high-price DA outcome. Each later auction computes and submits its own bid with then-available information. At IDA1 the earlier DA position is fixed and only current IDA1 prices branch. Within each solve the future price forecasts stay common across branches. Across gates the replay therefore solves a sequence of stochastic and point-forecast problems, with fresh DA or IDA1 scenarios only at the corresponding submission.
+
+\subsection{Quantity bidding at IDA2 and IDA3}
+
+At either later gate the submitted control is one signed quantity $q_{a,t}$ for each eligible product. A positive amount sells energy. A negative amount buys it. The eligible set for IDA3 starts at noon. The quantity order binds at submission under the replay's price-taking, full-quantity assumption. Its clearing price is unknown until publication. One way to interpret the assumption is as a sufficiently aggressive order on the selected side. The optimization values the quantity at the own-gate Chronos median. The IDA2 solve also represents future IDA3 quantity decisions at the IDA2-gate forecast of IDA3. IDA3 computes its own quantities after projecting the already committed operation up to the first afternoon delivery. The current auction's solved quantities are the only ones submitted at each gate.
+
+\subsection{Common auction optimization}
+
+Use $q_{a,s,t}$ for all future quantity increments, zero outside auction eligibility. In a step solve the current increment is $A_{s,t}$, and in a quantity solve it is the current root quantity $q_{a,t}$. After each modeled auction in sequence, the cumulative position is constrained between $-hP^{\rm imp}$ and $hP^{\rm exp}$. Each individual quantity increment also has those bounds. This prevents an intermediate position from exceeding interconnection headroom even when a subsequent trade could offset it. The end position $b_{s,t}$ induces planned imbalance
+\begin{equation}
+ r^+_{s,t}-r^-_{s,t}=h g_{s,t}-b_{s,t},
+ \qquad r^+_{s,t},r^-_{s,t}\ge 0 .
+ \label{eq:auction-gap}
+\end{equation}
+The mixed-integer model applies \cref{eq:storage,eq:grid,eq:bounds,eq:exclusive} with hard SOC bounds on every scenario and an initial energy projected from the latest simulated physical state. To project to a future delivery boundary, it uses the retained control, already committed positions and eligible forecast PV for intervening quarters. It uses subsequently realized PV only at delivery. Each quarterly run's final delivery date additionally has a hard 50\% terminal equality in the auction plan. This is an auction-planning boundary. The realized feedback and continuous adviser have their own end-state logic.
+
+Let $R_s=\sum_{a,t}\widehat p_{a,s,t}q_{a,s,t}$ denote revenue on newly modeled orders, with the current award substituted for $q$ at a stepped gate. Let $F_s$ denote the incremental scenario transaction fee calculated from gross modeled volumes and the carried monthly counters. With forecast settlement cash disabled and import fees at zero, the scenario objective in the case study is
+\begin{equation}
+ \Pi_s=R_s-F_s-\kappa\sum_t h(c_{s,t}+d_{s,t})
+     -\mu\sum_t(r^+_{s,t}+r^-_{s,t}),\qquad \mu=500\ \eur/\MWh .
+ \label{eq:auction-profit}
+\end{equation}
+Previously booked cash is sunk for bidding. An unpriced binding position remains fixed in the power-balance constraint and its eventual cash is excluded from \cref{eq:auction-profit}. The positive linear imbalance cost makes the continuous positive and negative parts exact at an optimum. This study uses zero XBID continuation credit at the auction stage. Subsequent continuous fills arise in the chronological replay.
+
+DA maximizes $0.8\sum_s w_s\Pi_s-0.2\operatorname{CVaR}_{0.90}(-\Pi)$, where $w_s$ are scenario probabilities and loss is negative profit. The conditional value-at-risk (CVaR) term gives weight to the mean loss in the worst tail of the distribution, with the appropriate partial mass if a discrete scenario straddles the quantile. Its linear expression is \citep{rockafellar2000}
+\begin{equation}
+ \operatorname{CVaR}_{\alpha}(-\Pi)
+ =\min_{\theta,\xi}\left[
+  \theta+\frac{1}{1-\alpha}\sum_s w_s\xi_s
+  \right],\qquad \xi_s\ge0,\quad \xi_s\ge -\Pi_s-\theta .
+ \label{eq:cvar}
+\end{equation}
+Because the optimizer penalizes CVaR, it can choose $\theta$ and $\xi_s$ in the same maximization. IDA1 maximizes expected $\Pi_s$ without a tail-risk term, and the quantity gates optimize the single forecast trajectory. Gurobi solves the auction problems. The configured limit is 60 seconds per auction solve with two threads and a relative MIP gap of $10^{-4}$. Numerical solution checks reconcile physical trajectories and market awards and reject unusable solutions.
+
+\subsection{Publication and binding positions}
+\label{sec:publication}
+
+The realized auction price is passed through \cref{eq:award} at a stepped publication. That award is added to the binding position and accounted once. At a quantity publication the submitted quantity is already binding and only the actual price and corresponding cash become known. The revised policy keeps a post-award dispatch solve at DA, using the DA submission-time forecasts with the actual DA award fixed. It applies the newly awarded IDA1 quantity directly to the committed grid target for each affected product. The IDA2 and IDA3 dispatch plans come from their submission solves. Their publication events omit a second optimizer call. Thus four bidding solves and one DA publication solve are expected on a complete four-auction delivery day. Cancelled auctions and numerical retry attempts can change this count.
+
+Provisional IDA3 exposure is a distinct forecast in the continuous planning problem. The retained IDA2 submission plan for a delivery date contains its predicted IDA3 trade. The continuous adviser sees that estimate after IDA2 publishes and before IDA3 submits, only for products eligible for that IDA3 auction. The physical tracker always uses the binding ledger. Once the actual IDA3 quantity binds, the provisional exposure is removed. Even in a cross-midnight horizon, the lookup is keyed by the product's delivery date. Tomorrow afternoon's provisional IDA3 is beyond the ordinary overnight reach, whereas a same-day morning solve can see afternoon provisional exposure in the battery trajectory. In the completed July illustration the latter exposure occurred in planning at 1,170 cutoffs per strategy and was zero on all tradable products at those cutoffs.
+
+\section{Continuous market and execution proxy}
+\label{sec:xbid}
+
+\subsection{The decision clock and the delivery clock}
+
+Let $\tau$ denote a continuous decision time and $j$ a future delivery product. At each quarter-hour control tick $\tau$ the physical controller first locks the current product's target. The XBID adviser considers subsequent products whose starts satisfy $\tau<t_j\le\tau+120$ minutes. It intersects that set with the scheduled phase for each product. The controller returns without solving when the intersection is empty. A product that is open with zero eligible lots remains commercially inactive.
+
+Two horizons follow from this rule. The \emph{execution window} contains products for which orders can be placed at $\tau$. The \emph{physical horizon} begins after the locked current quarter and extends through the end of the local delivery day or the end of the last executable-window product, whichever is later. Closed or illiquid products inside this physical horizon carry the battery state with zero additional lots. Late decisions can trade eligible early products of the following day, within the scored dates of the quarterly run. The physical horizon includes those intervals and can extend past midnight. Every candidate order is an action at the current cutoff.
+
+Denote by $B_j$ the binding position when this decision starts. For the planning problem use $\widetilde B_j=B_j+\widehat Q^{\rm IDA3}_j$, where the second term is the eligible provisional estimate from \cref{sec:publication}. Each available order adds one signed energy increment to this planning target. For the actual plant, only executed trades add to $B_j$. The physical simulator starts from the latest observed energy. The adviser's initial state is that observed energy propagated through the already locked current action using forecast PV and the physical tracker. In the rest of the horizon the forecast is updated at each cutoff. For example, with a 10:15 cutoff the continuous adviser models consequences from the 10:30 delivery quarter onward while the currently locked quarter is delivered and observed separately.
+
+\subsection{What the GME public archive supplies}
+
+The source is the GME public archive of accepted MI-XBID offer records for NORD 15-minute products \citep{gmearchive}. A row reports its delivery product, side, execution timestamp, price, volume and an offer identifier. A buy-side record describes an accepted purchase, so it can provide a proxy bid to a simulated seller. Conversely an accepted sale can provide proxy supply to a simulated buyer. The contemporaneous order book would contain unmatched resting bids and asks, cancellations, quantity still available at each price, and queue information. Those inputs are unavailable here. We treat an eligible past execution as evidence for possible residual depth on its side, at its historical price. The construction imposes price-taking and the assumption that appropriately aged prints can stand in for live liquidity. A replay execution is modelled cash on a proxy transaction.
+
+Canonicalization preserves repeated economically identical legs inside an original archive because one offer can fill multiple times. Where source files overlap, the source with greatest multiplicity for that record is retained, with a deterministic source-name tie-break. Every retained occurrence has its own identity. The archive lacks a shared identifier matching the buy and sell records of a trade. Once a simulating arm uses one historical side at a given product, timestamp and price, it locks that group to that side. This restricts double use of mirrored records. A selected occurrence is retired completely, even if the requested volume used only part of its visible capacity. The four strategy arms each start with an independently mutable copy of the same initial pool. Executions alter the arm's consumption history.
+
+\subsection{Phase, age and lot filters}
+
+For a product $j$, let $o_j(\tau)$ denote the opening instant of its active phase at $\tau$. A record $i$ with timestamp $\tau_i$ is eligible only if the product is open, the record is on the opposing side, it passes the retirement and mirrored-side checks, and
+\begin{equation}
+ \max\{o_j(\tau),\tau-L\}\le\tau_i<\tau,qquad L=15\ \text{minutes}.
+ \label{eq:lookback}
+\end{equation}
+The strict upper inequality ensures that the print precedes the order. At the reopening instant the new phase has no earlier eligible prints. Old-phase depth is never carried into the new phase. The check is made both when constructing price ladders and when matching orders.
+
+One lot is $\ell=0.025$ MWh, which corresponds to 0.1 MW during a 15-minute product. Let $b_i$ be the original number of lots on row $i$ and $a_i=\tau-\tau_i$ be its age. Visible lots are
+\begin{equation}
+ \widetilde b_i(\tau)=
+ \left\lfloor b_i\pos{1-a_i/L}\right\rfloor .
+ \label{eq:depth-decay}
+\end{equation}
+The implementation evaluates the time ratio in integer microseconds. Thus a 10-lot print that is six minutes old offers at most six lots. A print whose age equals $L$ offers zero. Flooring is applied per historical leg. There is no interpolation of executable volume to fractional lots. The 15 minutes describe the assumed residual-depth lifetime, and the 120 minutes describe time to delivery.
+
+Orders use best-price execution, from low to high for purchases and high to low for sales. Price ties use earlier records first, followed by the canonical order. Adjacent equal-price blocks can be grouped in the ladder without changing the sweep cost. Let $b_{j,k}^{-}$ and $b_{j,k}^{+}$ be the price of the $k$th lot in the sorted purchase and sale ladders, respectively. Each such term is in EUR/MWh. The gross cash for a signed action $n$ is
+\begin{equation}
+ C_j(n)=\begin{cases}
+ \ell\displaystyle\sum_{k=1}^{n} b_{j,k}^{+}, & n>0,\\[4pt]
+ 0, & n=0,\\[2pt]
+ -\ell\displaystyle\sum_{k=1}^{-n} b_{j,k}^{-}, & n<0 .
+ \end{cases}
+ \label{eq:sweep}
+\end{equation}
+The cash for the $k$th lot is its own price times $\ell$. The DP evaluates this full schedule when choosing $n$. Negative prices keep their ordinary arithmetic sign. Chronos-2 medians are used for auction decisions, and the prices in \cref{eq:sweep} come from eligible historical execution legs.
+
+Commercial headroom imposes a second cap on each side. Suppose $A_j^-$ and $A_j^+$ are nonnegative sums of the buy and sell volumes in any submitted but unpriced step curves. The smallest and largest possible additional awards are $-A_j^-$ and $A_j^+$. A correction must therefore satisfy
+\begin{align}
+ -hP^{\rm imp} &\le B_j+\ell n-A_j^-,\\
+ B_j+\ell n+A_j^+ &\le hP^{\rm exp}.
+ \label{eq:headroom}
+\end{align}
+The order bounds include zero so the policy can abstain. Under an already feasible pending book, the entire interval between zero and any valid order respects the two bounds. The DP also clips available lots by headroom relative to $\widetilde B_j$ when building its hypothetical position. These tests reserve connection capacity for committed exposure. They permit a signed XBID order within the currently eligible depth and the grid constraints. After matching, the execution is recorded once at its own price and the physical tracker sees the revised binding position.
+
+\subsection{K25 reference adviser}
+
+The K25 comparator shares the auction policies, information timing, 15-minute depth proxy and 120-minute execution window. It uses a deterministic model-predictive control solve to obtain a desired grid energy trajectory conditional on forecast PV, current energy and the planning position $\widetilde B_j$. A model-predictive controller optimizes at the current cutoff and revises its plan at the next one. With $r_j^{\rm plan}=hg_j-\widetilde B_j$ and $b$ the inventory boundary, the dispatch problem minimizes
+\begin{equation}
+ \mu\sum_j w_j|r_j^{\rm plan}|+
+ \kappa\sum_j h(c_j+d_j)+c^{\rm imp}\sum_j h\pos{-g_j}
+ +\lambda|E_b-E^\star|,\qquad
+ \mu=500\ \eur/\MWh ,
+\end{equation}
+subject to the battery and grid limits. The first modelled product has $w_0=25$ and each subsequent product has $w_j=1$.
+
+The adviser estimates a desired continuous transaction as planned grid energy minus $\widetilde B_j$, plus planned curtailed PV energy that can fit within remaining export headroom. It clips this residual by the binding-position bounds, rounds toward zero in lots, and sweeps the appropriate price ladder at the cutoff. Shallow depth can cause a partial fill. The optimization uses the mismatch and physical costs to size that residual. Actual trade prices enter the matching and ledger, whereas the DP includes the entire executable cash ladder in its choice of volume. The physical delivery controller in both cases tracks the filled ledger.
+
+\section{Imbalance-aware rolling-intrinsic dynamic programming}
+\label{sec:dp}
+
+\subsection{State, actions and an individual transition}
+
+Dynamic programming computes the best future value from a state and then uses that value to compare current actions \citep{bellman1954}. A battery creates such a state because today's discharge can eliminate tomorrow's flexibility. Inside a single optimization at $\tau$, future product prices in the ladders, forecasts, market positions and the open-product mask are fixed. Products have independent liquidity limits conditional on this observed snapshot. With constant-throughput wear and no cross-product cycling budget, the only state needed for the remaining delivery sequence is stored energy. An online policy for future decision times would additionally need a model for the evolution of prices, orders, information and commitments. The rolling algorithm instead refreshes those inputs from the next cutoff and solves another deterministic problem.
+
+Index the delivery products in the physical horizon by $j=0,\ldots,J-1$ and let $e$ be the energy at the start of product $j$. Let $M_j^-$ and $M_j^+$ be the numbers of purchase and sale lots available after both liquidity and headroom tests. Then $n\in\{-M_j^-,\ldots,M_j^+\}$ is a signed increment for \emph{that product}, chosen at the current decision time. For a closed product both limits are zero. Set $q_j(n)=\widetilde B_j+\ell n$. The transition $T_j(e,n)$ is calculated by a grid tracker, which uses PV first at the connection and uses constrained battery power to move net delivery toward $q_j(n)$. In this section $\widehat v_j$ is forecast PV in MW.
+
+In energy units, let $\bar e=(1-\rho)^h e$ and $d_j^{\rm PV}=h\widehat v_j-q_j(n)$. Positive $d_j^{\rm PV}$ leaves PV surplus relative to the target. Negative $d_j^{\rm PV}$ is a deficit. Define preliminary charging and discharging energies
+\begin{align}
+ c_j^{\rm AC} &=\min\!\left\{\pos{d_j^{\rm PV}}, hP^{B},
+              \frac{\pos{\overline E-\bar e}}{\eta_c}\right\},\\
+ d_j^{\rm AC}&=\min\!\left\{\pos{-d_j^{\rm PV}}, hP^{B},
+              \eta_d\pos{\bar e-\underline E}\right\}.
+ \label{eq:dp-charge}
+\end{align}
+The preliminarily spilled PV energy is $s_j=\min\{h\widehat v_j,\pos{d_j^{\rm PV}-c_j^{\rm AC}}\}$. Define the preliminary grid energy
+$y_j^0=h\widehat v_j-s_j+d_j^{\rm AC}-c_j^{\rm AC}$.
+The tracker reduces charging when $y_j^0$ exceeds the import limit in magnitude and reduces discharging when it exceeds the export limit. In the numerical transition these reductions are
+\begin{align}
+ c'_j &=c_j^{\rm AC}-\min\{c_j^{\rm AC},\pos{-hP^{\rm imp}-y_j^0}\},\\
+ d'_j &=d_j^{\rm AC}-\min\{d_j^{\rm AC},\pos{y_j^0-hP^{\rm exp}}\}.
+\end{align}
+After clipping grid energy, the final outputs of the stage are
+\begin{align}
+ y_j(e,n)&=\clip(y_j^0,-hP^{\rm imp},hP^{\rm exp}),\\
+ T_j(e,n)&=\bar e+\eta_c c'_j-d'_j/\eta_d,\qquad
+ W_j(e,n)=c'_j+d'_j,\\
+ r_j(e,n)&=y_j(e,n)-q_j(n).
+ \label{eq:dp-transition}
+\end{align}
+$W_j$ is AC throughput in MWh and $r_j$ is forecast imbalance in MWh. The power and energy limits are enforced in every evaluated transition. The battery can charge from the grid when the target is net import. The phase and price filters still limit which commercial actions can move that target. Before trading, the selected sequence is also replayed through the general physical simulator. That check uses the same committed-grid tracking policy and tests the resulting forecast imbalance, wear and inventory. At actual delivery, the physical controller uses the locked binding position and realized PV.
+
+\subsection{Reference dispatch and imbalance guard}
+
+The adviser first propagates the no-additional-order sequence $n_j=0$. It starts from the same projected energy and tracks $\widetilde B_j$ through the entire physical horizon. Write $e^0_j$ and $r^0_j$ for the resulting energy and forecast imbalance. This path is recalculated at each cutoff. It includes earlier fills and all positions already in the model.
+
+A candidate is admitted at state $e$ only if
+\begin{equation}
+ \min(0,r_j^0)-\varepsilon\le r_j(e,n)\le
+ \max(0,r_j^0)+\varepsilon,
+ \qquad \varepsilon=10^{-8}\ \MWh .
+ \label{eq:guard}
+\end{equation}
+If the reference shows a shortfall, a candidate can leave that shortfall unchanged or bring it closer to zero. If it shows a surplus, the analogous restriction applies on the other side. A reference with zero deviation requires candidate delivery to match its revised target within tolerance. For example, with reference imbalance $-0.10$ MWh a candidate at $-0.04$ MWh is feasible under this test, while $-0.12$ or $+0.03$ MWh is outside the admitted range. This is a constraint on forecast delivery per product and per cutoff. Realized errors can differ because the PV forecast and the provisional book can change. The rule bounds imbalance exposure and allows offsetting or financially attractive trades that remain physically backed.
+
+\subsection{Stage reward and inventory cost}
+
+At $\tau$, the DP takes a marginal fee $f_\tau$ in EUR/MWh. It is the fee increment on one lot at the current month's volume divided by $\ell$. This provides a constant marginal cost for the local optimization. Actual fills use the running tariff counter. Let $\omega\in\{0,100,500\}$ EUR/MWh be the reward rate for a reduction in forecast absolute imbalance. The local reward is
+\begin{align}
+ G_j(e,n)={}&C_j(n)-f_\tau\ell|n|-\kappa W_j(e,n)\\
+ &-c^{\rm imp}\pos{-y_j(e,n)}
+   +\omega\bigl(|r_j^0|-|r_j(e,n)|\bigr).
+ \label{eq:stage}
+\end{align}
+Here $c^{\rm imp}=0$. $C_j(n)$ depends on all of the lot prices the order would consume. The imbalance reward measures an improvement in MWh times its planning weight. That weight has no direct settlement interpretation. With $\omega=0$, the same imbalance guard still applies. When the reference has no material imbalance across the horizon, all positive-weight policies use the same profit-DP routine because their admissible reward from correcting it is zero to tolerance.
+
+The boundary cost is $K_j(e)=\lambda|e-E^\star|$ for the selected inventory boundary and zero elsewhere. In the annual protocol the boundary is the end of the physical horizon, $E^\star=2.50$ MWh and $\lambda=150$ EUR/MWh. In the completed pilot $\lambda=50$ EUR/MWh. If the boundary extends past local midnight then this cost evaluates the subsequent energy. The cost is soft, while the 7--93\% operating limits are hard. For example, end-of-horizon energy at 7\% incurs a model cost of $150(2.50-0.35)=322.50$ euros. An unavailable recharge, restricted adjustment of commitments or a more valuable alternative can leave SOC at the floor despite the penalty. Only actual energy is carried to the next real decision.
+
+\subsection{The Bellman equation}
+\label{sec:bellman}
+
+Fix a cutoff and let $\mathcal A_j(e)$ contain the lots permitted by depth, headroom and \cref{eq:guard}. Define $V_j(e)$ as the best remaining reward from the start of product $j$ conditional on energy $e$. There is no remaining trade after the final delivery quarter, so $V_J(e)=-K_J(e)$. The exact conditional recursion would be
+\begin{equation}
+ V_j(e)=-K_j(e)+
+ \max_{n\in\mathcal A_j(e)}
+   \left[ G_j(e,n)+V_{j+1}\bigl(T_j(e,n)\bigr)\right],
+ \qquad j=J-1,\ldots,0 .
+ \label{eq:bellman}
+\end{equation}
+The maximum over an empty action set is $-\infty$. Immediately before the final product, $V_{J-1}$ evaluates its trading and physical reward plus the terminal cost of the state it leaves. At an earlier product, $V_{j+1}$ already contains the best achievable stage rewards and terminal value from there onward. The terminal cost enters the entire recursion exactly once.
+
+The recursion follows from a decomposition of any feasible sequence. For its first action, the stage reward and next energy are determined. A better feasible continuation from that same next energy would improve the entire sequence. An optimal sequence therefore uses an optimal continuation at the energy it reaches. Maximizing over the first action and assigning its best continuation gives \cref{eq:bellman,fig:bellman}. In a hypothetical exact solver with a finite state grid, paths that reach the same state at the same product share the same tail value. This is where backward recursion avoids enumerating every full vector of lots. For the implemented continuous-state problem the numerical approximation is described below.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=black!60, rounded corners=2pt, align=center,
+    text width=42mm, inner ysep=5pt, font=\small},
+  arrow/.style={-{Latex[length=2mm]}, semithick}
+]
+\node[box] (state) at (0,0) {State before product $j$\\$e$};
+\node[box] (tailzero) at (9,1) {Tail from next energy\\$V_{j+1}(T_j(e,0))$};
+\node[box] (tailbuy) at (9,-1) {Tail from next energy\\$V_{j+1}(T_j(e,-1))$};
+\draw[arrow] ([yshift=1.7mm]state.east) --
+  node[midway,above=2pt,sloped,font=\small] {No trade $G_j(e,0)$} (tailzero.west);
+\draw[arrow] ([yshift=-1.7mm]state.east) --
+  node[midway,below=2pt,sloped,font=\small] {Buy one lot $G_j(e,-1)$} (tailbuy.west);
+\end{tikzpicture}
+\caption{Two candidate actions at one Bellman state. Each action gives a stage reward and a successor energy. Compare the sum of stage reward and already computed tail value, subject to the imbalance guard. The same procedure applies to every available signed lot size.}
+\label{fig:bellman}
+\end{figure}
+
+\paragraph{Worked two-product example.}
+Suppose efficiencies are one, PV is zero, initial energy is 0.50 MWh, and the portfolio must sell 0.50 MWh in each of two products. Power limits are slack and the example sets wear, fees and the soft terminal cost to zero. Taking no trade at the first product leaves zero energy and zero first-product imbalance. The second product then has a 0.50 MWh shortfall. An executable purchase of 0.25 MWh in the first product at 40 EUR/MWh costs 10 euros. It reduces the first delivery target to 0.25 MWh. The tracker delivers that amount and saves 0.25 MWh in the battery. The second product has zero new depth, but its shortfall falls to 0.25 MWh because the battery still has energy.
+
+With $\omega=500$, the second-stage continuation values are $V_1(0)=0$ and $V_1(0.25)=125$ euros. At the first product the choice is between value zero and $-10+125=115$ euros. The DP buys the lot even though that decision loses money in isolation. The second product rewards the resulting change in the physical shortfall. Both paths meet the first product's original zero-imbalance guard and the second product's $[-0.50,0]$ bound. The numbers illustrate the recursion. The actual replay uses 0.025 MWh lots and the full stage reward in \cref{eq:stage}.
+
+\subsection{SOC discretization, interpolation and forward recovery}
+\label{sec:discretization}
+
+The battery energy and transition remain continuous. For each boundary $j$ the algorithm tabulates $V_j$ at 51 uniform energy knots over $[\underline E,\overline E]$, plus $e_j^0$ if different. In Farm 910 the base spacing is $(4.65-0.35)/50=0.086$ MWh. Adding the reference energy keeps the no-order trajectory represented exactly at its own knots. The table can therefore have 52 entries at a boundary. Let $g_{j+1,k}$ and $g_{j+1,k+1}$ be neighbouring knots. A next energy $e'$ between them receives the interpolated continuation
+\begin{equation}
+ \widetilde V_{j+1}(e') =
+ (1-\alpha)\widehat V_{j+1}(g_{j+1,k})
+ +\alpha\widehat V_{j+1}(g_{j+1,k+1}),\qquad
+ \alpha=\frac{e'-g_{j+1,k}}{g_{j+1,k+1}-g_{j+1,k}} .
+ \label{eq:interp}
+\end{equation}
+This approximates the continuation value \emph{between adjacent knots}. The true value can have kinks or jumps when power limits bind or an integer trade becomes feasible. The approximation imposes local piecewise linearity on the value table. It leaves the energy dynamics, the auction book and the selected lot integers in their original units. An interpolated continuation that is nonfinite is discarded. The algorithm keeps exact reference knots and snaps floating-point deviations of at most $10^{-12}$ MWh back to the corresponding reference endpoint.
+
+The backward sweep computes candidate transitions at the tabulated states for all available signed lots. A forward sweep starts from the exact projected initial energy, evaluates the candidates again, picks an integer number of lots and propagates the selected continuous transition. Interpolation affects only the continuation value. On exact value ties the lot ordering favours the smaller absolute volume. The forward plan is then replayed through the independent physical tracker. A failed forecast guard, unusable path, or value at or below the no-order path within numerical tolerance triggers the no-order sequence.
+
+\paragraph{Computational cost.}
+Let $K_j$ be the number of knots at boundary $j$ and let $A_j=1+M_j^-+M_j^+$ count candidate integer actions for product $j$. The number of candidate reward and transition evaluations in the backward sweep is $\sum_j K_j A_j$. Binary-search interpolation in the next table adds a factor no larger than order $\log K_{j+1}$ per lookup. The forward sweep evaluates at most $\sum_j A_j$ candidates. The value and depth tables require storage of order $\sum_j(K_j+A_j)$, plus temporary arrays for a stage of size up to $K_jA_j$. Direct enumeration of whole order sequences could require $\prod_j A_j$ paths before feasibility filtering. NumPy implements the DP by vectorized arithmetic and interpolation. Gurobi solves the auction and K25 forecast dispatch problems. The approximation and repeated horizon refresh yield a trading policy whose annual value is measured by replay.
+
+After the forward check the adviser immediately executes the selected nonzero orders for every eligible product at the current cutoff. Subsequent decisions can revise the resulting positions using updated PV, observed battery energy, current binding orders and the subset of historical legs still eligible at that time.
+
+\section{Evaluation design and evidence}
+\label{sec:evaluation}
+
+\subsection{Comparison protocols}
+
+The main protocol covers 365 delivery days from 1 October 2025 through 30 September 2026. It consists of four independent quarterly trajectories per strategy. Each quarter begins at 50\% SOC. Within a quarter, each observed state feeds the next decision and crosses local midnight. The next quarter begins from its own initial state. Annual totals combine independent quarters with this boundary reset and are an estimate for that protocol. A continuous year with carried SOC across quarter boundaries is a different experiment. The cap on SOC is pathwise in all auction scenarios and enforced by the delivered controller. The XBID target is soft as described in \cref{sec:dp}.
+
+We compare K25, Profit DP ($\omega=0$), and two guarded imbalance-aware policies with $\omega=100$ and $500$ EUR/MWh. Market dates, input archives, battery specification, auction rules, depth lookback and horizons are common. Each trajectory has its own current energy, order book, retired execution legs and auction decisions. The daily profit differences are paired by delivery day rather than computed on different samples. Differences in subsequent auction positions are part of the effect of using a closed-loop trading policy. The forecast models are held fixed across arms. These comparisons evaluate a hybrid PV asset with auction commitments. Standalone storage with $v_t=0$ is a distinct empirical application of the same physical and market equations.
+
+The input checks cover 35,040 delivery quarters across 92, 90, 91 and 92 days in the four quarters, respectively. The preparation records 16 skipped auction instances. The 2025 Q4 kernel prior and 2026 fitted kernel create two distinct scenario regimes. Chronos feature selection and PV artifact selection also use retrospective material. These differences matter for interpreting variation across regimes even with a common decision policy. At the manuscript cutoff, the annual campaign was in progress. The quantitative comparison below concerns the completed July illustration.
+
+\subsection{Completed July illustration}
+
+\Cref{tab:july} reports a completed 31-day replay for 1--31 July 2026. It uses the 15-minute liquidity assumption and the same four strategy definitions. It was run with the earlier EUR~50/MWh inventory weight and the previous post-publication optimization at all available auctions in the stepped replay. Thus its measured outcomes belong to that pilot. The updated EUR~150/MWh inventory term and auction publication event sequence are changes in the annual protocol, with potential effects on physical and commercial trajectories. The 31-day pilot provides a worked empirical comparison without requiring preliminary quarterly data to enter the score.
+
+\begin{table}[htbp]
+\centering
+\caption{Completed July illustration with the earlier EUR~50/MWh inventory penalty and publication procedure. PV energy is 1,597.75 MWh per arm. Profit includes modeled wear and variable transaction fees.}
+\label{tab:july}
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Strategy & Net profit & Abs. imbalance & Curtailment & Wear & EFC \\
+ & (EUR) & (MWh) & (MWh) & (EUR) & (cycles) \\
+\midrule
+K25       & 230,776.87 & 63.61  & 11.29 & 3,768.30 & 25.09 \\
+Profit DP & 240,449.73 & 150.28 & 13.31 & 4,492.31 & 29.91 \\
+DP 100    & 241,299.81 & 142.43 & 14.15 & 4,618.08 & 30.75 \\
+DP 500    & 241,955.96 & 39.53  & 22.15 & 6,187.19 & 41.20 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In this sample DP~500 earned EUR~11,179 more than K25 and cut absolute imbalance by 24.07 MWh, or about 38\%. It used about 16.11 more equivalent full cycles and curtailed 10.86 MWh more PV. As fractions of available PV energy, imbalance and curtailment were 3.98\% and 0.71\% for K25 and 2.47\% and 1.39\% for DP~500. The profit-only backtest increased profit but incurred more absolute imbalance than K25, consistent with the two models' different allocation of flexibility. All four policies incurred zero variable market fees under the assumed standalone operator volume. These comparisons describe the simulated month.
+
+The solver-reported median and 95th-percentile advisory runtimes were approximately 4.4 and 9.3 ms for K25, 19.8 and 31.4 ms for Profit DP, 19.0 and 32.3 ms for DP~100, and 18.9 and 31.3 ms for DP~500, taken over the pilot's cutoffs with solver timing. These are instrumented solver times from the archived run. Data preparation, order matching, audit work, checkpoint writing and end-to-end event-loop time are outside these timing percentiles.
+
+\subsection{Verification and metric definitions}
+
+We check chronological completeness on the UTC delivery grid, previously known price publications, and consistency between auction bids, simulated awards and realized cash. The independent ledger check reconstructs the signed portfolio from executions and checks consistency with the recorded position, physical bounds, continuous SOC and imbalance settlement. The market adapter enforces product phase, side, age, lot granularity and size, retirement and execution order. The arm-level audit checks single use, best-price sequence, 15-minute age and decay, and the execution window. A second calendar calculation applied to the completed July ledger found that all 29,843 fills occurred within the eligible phases, and that their source prints came from the active phase. No-open-product decisions remain visible in diagnostics.
+
+We report realized operating profit in euros, absolute and signed imbalance (with surplus and shortfall separately), curtailment and AC throughput. Percentage imbalance and curtailment use total realized available PV energy over the same deliveries as the denominator. EFC uses the nameplate convention from \cref{sec:plant}. End-of-day SOC is measured at the local midnight following each delivery day. It differs from the XBID planning boundary when that horizon crosses midnight. To obtain EUR/MW-AC-PV-year, divide annual operating profit by 6.638 MW. An incremental EUR/MW-battery-year score divides the annual profit difference against K25 by 2.5 MW. Both annual measures use the full 365 scored dates and preserve the quarterly reset convention.
+
+\section{Limitations and interpretation}
+
+The study's microstructure assumption is central. A historical trade implies that liquidity existed immediately before an execution, while the study grants a decaying proxy for residual depth afterwards. Actual bids can disappear at that instant. Queue priority, market impact, order submission latency, partial fill probabilities and border constraints require information beyond public execution legs. Historical price-taking cash is therefore conditional on the execution proxy. A full order-book replay could evaluate sensitivity to executable liquidity without using prints as resting orders.
+
+Auction volumes are price-taking and clear against the observed historical zonal price. Daily cross-auction recourse uses point prices for later auctions within each current solve, so a joint distribution of later clearing surprises is outside the information tree. Market product restrictions, exposure limits and stochastic PV are represented only as described in the model. The physical scoring series, weather availability and selected price features are retrospective. These aspects can affect both measured revenues and measured imbalance. An independent deployment assessment would require original information vintages, realistic execution records, actual asset limits, and an explicit meter and settlement contract.
+
+The continuous policy jointly uses existing positions and battery headroom. Its predictive guard protects against worsening the reference imbalance in the model at the current cutoff. Changing information can alter the baseline at a later time. The indicator therefore counts forecast corrections, while measured delivery imbalance must be evaluated against the final binding book. The continuous engine uses scheduled exchange phases and this forecast-imbalance guard. Forecast-quantile entry and distressed close-out phases, as studied by \citet{semmelmann2026}, are a distinct continuous trading strategy. The current experiments also keep the terminal target a planning incentive. The target can influence late orders while still allowing a floor outcome when available lots, physical constraints or economics fail to restore inventory.
+
+\section{Conclusion}
+
+The formulation links contingent DA and IDA1 bidding, deterministic quantity orders at later gates, and a price-aware intraday correction policy using a single delivery ledger. The DP can compare a trade's immediate cash with the value of the battery energy it leaves for later commitments. A no-order reference converts the desire to reduce imbalance into an explicit admissibility condition and a tunable reward. Realized profit and delivery reliability still require separate scoring. The July case shows why both matter, since the highest imbalance weight reduced absolute imbalance and increased profit in that sample while also increasing curtailment and throughput. The annual protocol measures whether those trade-offs persist across seasons and under the stronger inventory penalty.
+
+\appendix
+\section{Algorithm and reproducibility record}
+\label{sec:repro}
+
+\subsection{A replay cycle in chronological order}
+
+\begin{enumerate}
+\item Generate the valid $D$ product grids and market events in local wall time and convert event keys to UTC. Pin the archived GME auction truth, price-forecast requests, reviewed PV and weather, XBID source rows and Terna settlement prices. Bind each lookup to its permitted stage.
+\item At an auction decision cutoff, project the known physical state to the first eligible delivery interval. For DA and IDA1 generate the current price law and solve for one shared bid curve with scenario-dependent continuation plans. At IDA2 and IDA3 solve for a signed quantity vector. Preserve only the current admissible commercial order for submission.
+\item At publication, apply the observed price to the stored bid or quantity, commit the award and reconcile the fee and cash ledger. Refresh DA dispatch after its award. Retain IDA2 and IDA3 submission dispatch under the annual policy.
+\item At each control tick, lock the current interval's action against the binding ledger and compute the eligible future-product set. Find phase-compatible prior executions, age and floor their lots, cap depth by commercial headroom, and order them by price. Retain the closed quarters in the physical horizon.
+\item For DP, simulate the no-trade reference, form the SOC knots and compute \cref{eq:bellman} backwards using \cref{eq:interp}. Recover and check the chosen lots on a forward physical replay. For K25, size orders from the forecast dispatch residual. Execute eligible requests, retire consumed legs and revise the binding book.
+\item Apply the grid tracker with realized PV when the locked quarter ends, advance actual SOC, and settle deviation against the final position for that quarter. Keep forecasts, modeled objectives and realized accounting in distinct outputs. Save a resumable midnight state with the order, fee and consumption history.
+\end{enumerate}
+
+\subsection{Case configuration and archived inputs}
+
+\Cref{tab:settings} records the common case settings above. The case configuration inherits asset and settlement constants from the shared configuration. The two campaign launchers set the inventory penalty and lookback for the four policy arms. The pinned source manifest records file hashes. The full model revision for Chronos-2 is \nolinkurl{29ec3766d36d6f73f0696f85560a422f50e8498c}. The forecast database SHA-256 is \nolinkurl{29c0338919e471a55f8d95887d0843b1b6a1cc8a95c3ad7ada21b7e300fcc4ed}. The archived MI-XBID and market-covariate database SHA-256 is \nolinkurl{e5c822f0d560b2f6c9561477673e5bbffa108cc1ed9da703d55e0ac6366f15fe}. Forecasts store quantiles, gate and product identifiers and model/request hashes. They are frozen inputs to the trading simulation. Reproduction requires the pinned versions of market and PV inputs and access to the appropriate solver.
+
+\begin{table}[htbp]
+\centering
+\caption{Parameters of the annual Farm 910 protocol.}
+\label{tab:settings}
+\small
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Component & Case specification \\
+\midrule
+Market & NORD zone, 15-minute delivery products, DA plus three IDAs, MI-XBID during eligible phases \\
+Physical asset & 6.638 MW AC PV, 5 MWh / 2.5 MW BESS, symmetric 6.638 MW connection \\
+Energy policy & 7--93\% hard SOC range, 50\% at each quarter's beginning, 50\% hard terminal in the last day's auction plan, 50\% soft target in XBID planning \\
+Conversion and wear & 90\% AC round-trip efficiency, zero self-discharge, constant EUR~15.017 per MWh of AC throughput \\
+Auction price uncertainty & DA and IDA1, 16 antithetic pairs, quantile-based ticks, one PV forecast per cutoff \\
+Auction objectives & EUR~500/MWh of forecast absolute imbalance, DA profit loss CVaR with $\alpha=0.90$ and weight $0.20$ \\
+XBID execution & Two-hour product window, 15-minute print lifetime, 0.025 MWh lots, best-price sweep \\
+XBID inventory & EUR~150/MWh of absolute deviation from 2.50 MWh at the end of the physical horizon \\
+XBID policies & K25 deterministic dispatch residual and guarded DP weights $0$, $100$, $500$ EUR/MWh \\
+Numerical DP & 51 common energy knots and one no-trade knot when distinct, continuous-state interpolation and forward replay \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Implementation and outputs.}
+The method follows commit \texttt{a759d35} of the simulation. Auction preparation and event logic are in \path{src/simulation/auction_step_policy.py} and \path{src/simulation/continuous.py}. The auction constraints are in \path{src/optimization/model.py}. Continuous eligibility, execution and dispatch are in \path{src/simulation/xbid_market.py} and \path{src/simulation/xbid_control.py}. The base intrinsic solver is \path{src/optimization/xbid_intrinsic.py}. The weighted recurrence and 15-minute campaign overrides are in \path{scripts/run_xbid_imbalance_dp_pilot.py}, with the fixed-prior Q4 input preparation in \path{scripts/run_xbid_imbalance_dp_2025q4.py}. The JSON preflight receipts list supported dates, calibration, exclusions and the input fingerprint. The completed pilot's policy-level data are in \path{outputs/xbid_research/farm910_imbalance_dp_july2026_15min}. Its audited totals, per-day KPIs, decision times and fill ledger support \cref{tab:july}. The annual reporting script checks all four quarters before aggregating operating profit, delivery and throughput outcomes. The live protocol uses four workers per quarter and two solver threads per auction worker. Execution is sequential through time within each arm.
+
+\bibliographystyle{plainnat}
+\bibliography{farm910_auction_xbid_dp}
+\end{document}
