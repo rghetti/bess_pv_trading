@@ -15,12 +15,13 @@ import pandas as pd
 
 from run_da_ida1_xbid_2026 import (ROOT, audit_arm, audit_proxy_fills, batch_lock, check_coverage,
                                   file_sha256, initialize_worker, prepare, read_config)
+from run_xbid_quantile_backstop import WindowedMarket
 from bess_pv_trading.optimization.xbid_intrinsic import (_inventory_cost, _objective, _orders,
                                                         solve_rolling_intrinsic, tracker_step)
 from bess_pv_trading.optimization.xbid_tracker import TrackerResult, _replay_plan
 from bess_pv_trading.simulation.continuous import ContinuousReplay, _atomic_json, _configuration_fingerprint
 from bess_pv_trading.simulation.xbid_control import XbidControl
-from bess_pv_trading.simulation.xbid_market import LOT_MWH, XbidMarket
+from bess_pv_trading.simulation.xbid_market import LOT_MWH
 
 WEIGHTS = {"k25": None, "profit_dp": 0., "imbalance_dp_100": 100., "imbalance_dp_500": 500.}
 
@@ -155,9 +156,11 @@ def run_policy(policy, base_config, output, receipt):
     config["xbid"]["adviser_policy"] = "dispatch_residual" if weight is None else "forecast_reservation"
     with (output / "prepared.pkl").open("rb") as stream:
         prepared = pickle.load(stream)
-    prepared["xbid_market"] = XbidMarket.from_database(
+    lookback = config["imbalance_dp_pilot"]["lookback_minutes"]
+    prepared["xbid_market"] = WindowedMarket.from_database(
         Path(config["_project_root"]) / config["xbid"]["database"],
         prepared["days"][0], prepared["days"][-1], config["xbid"]["seed"])
+    prepared["xbid_market"].lookback_minutes = lookback
     destination = output / "farm_910" / "runs" / policy
     manifest = destination / "json/manifest.json"
     if manifest.exists() and (record := json.loads(manifest.read_text()))["status"] == "complete":
@@ -174,17 +177,29 @@ def run_policy(policy, base_config, output, receipt):
     if list(daily.index) != receipt["days"]:
         raise ValueError(f"{policy} audited dates differ from the preflight")
     fills = pd.read_csv(destination / "csv/xbid_fills.csv")
+    provenance = json.loads((destination / "json/xbid_market.json").read_text())
+    if provenance["lookback_minutes"] != lookback:
+        raise ValueError(f"{policy} used a different liquidity lookback")
     if not fills.empty:
         cutoff = pd.to_datetime(fills.cutoff_utc, utc=True, format="mixed")
         delivery = pd.to_datetime(fills.delivery_start_utc, utc=True, format="mixed")
-        assert ((delivery > cutoff) & (delivery <= cutoff + pd.Timedelta(hours=2))).all(), policy
+        events = pd.to_datetime(fills.event_time_utc, utc=True, format="mixed")
+        age_us = (cutoff - events).dt.as_unit("us").astype("int64")
+        window_us = lookback * 60_000_000
+        lots = np.rint(fills.awarded_quantity_mw * 10).astype("int64")
+        visible_mwh = (lots * (window_us - age_us) // window_us) * LOT_MWH
+        horizon = pd.Timedelta(minutes=config["xbid"]["horizon_minutes"])
+        if (not ((delivery > cutoff) & (delivery <= cutoff + horizon)).all()
+                or not ((age_us > 0) & (age_us < window_us)).all()
+                or (fills.signed_mwh.abs() > visible_mwh + 1e-9).any()):
+            raise ValueError(f"{policy} fills violate the trading horizon or liquidity decay")
     if weight is not None:
         decisions = pd.read_csv(destination / "csv/xbid_decisions.csv").dropna(subset=["no_order_absolute_imbalance_mwh"])
         summary["cutoffs_with_forecast_imbalance"] = int(decisions.no_order_absolute_imbalance_mwh.gt(1e-8).sum())
         summary["cutoffs_reducing_forecast_imbalance"] = int((decisions.no_order_absolute_imbalance_mwh
                                                           - decisions.forecast_absolute_imbalance_mwh).gt(1e-8).sum())
     print(f"{policy} audited for {len(daily)} delivery days", flush=True)
-    return {"policy": policy, "weight_eur_per_mwh": weight, **summary}, daily
+    return {"policy": policy, "weight_eur_per_mwh": weight, "lookback_minutes": lookback, **summary}, daily
 
 
 def main():
@@ -194,17 +209,23 @@ def main():
     parser.add_argument("--start", type=date.fromisoformat, default=date(2026, 7, 2))
     parser.add_argument("--end", type=date.fromisoformat, default=date(2026, 7, 4))
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--lookback-minutes", type=int, default=60)
     args = parser.parse_args()
-    if args.end < args.start or args.workers < 1:
-        parser.error("Require ordered delivery days and positive worker count")
+    if args.end < args.start or args.workers < 1 or not 1 <= args.lookback_minutes <= 60:
+        parser.error("Require ordered delivery days, positive worker count and a 1–60 minute liquidity window")
     output = args.output.resolve()
     config = read_config(ROOT / "configs/research/da_ida1_xbid_2026.yaml", args.data_root.resolve(), 910,
                          args.start.isoformat(), args.end.isoformat(), 2)
-    config["imbalance_dp_pilot"] = {"source_sha256": file_sha256(Path(__file__))}
+    config["imbalance_dp_pilot"] = {
+        "source_sha256": file_sha256(Path(__file__)),
+        "market_source_sha256": file_sha256(Path(__file__).with_name("run_xbid_quantile_backstop.py")),
+        "lookback_minutes": args.lookback_minutes,
+    }
     with batch_lock(output):
         check_coverage({910: config}, args.start, args.end)
         receipt = prepare(910, config, output)
         plan = {"farm": 910, "days": receipt["days"], "weights": WEIGHTS, "workers": args.workers,
+                "liquidity_lookback_minutes": args.lookback_minutes,
                 "commercial_horizon_minutes": config["xbid"]["horizon_minutes"], "status": "running"}
         _atomic_json(output / "study.json", plan)
         summaries, daily = [], []
