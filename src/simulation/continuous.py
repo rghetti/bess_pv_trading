@@ -176,6 +176,9 @@ class ContinuousReplay:
         self.dispatch_policy = config["execution"].get("dispatch_policy", "track_committed_grid")
         self.curve_benchmark = config.get("auction_steps", {}).get("enabled", False)
         self.step_policy = self.curve_benchmark and config["auction_steps"]["policy"] != "point"
+        self.reuse_ida_quantity_dispatch = (
+            self.step_policy and config["auction_steps"].get("reuse_ida_quantity_dispatch", False)
+        )
         self.offers = {}
         self.realtime = RealtimeControl(self) if self.dispatch_policy in MPC_POLICIES | {CAUSAL_TRACKER} else None
         self.xbid = None
@@ -1072,7 +1075,8 @@ class ContinuousReplay:
         if day not in self.initial_expectations:
             self.initial_expectations[day] = float(result.objective_eur)
             self.initial_revenues[day] = diagnostic["expected_auction_revenue_eur"]
-        if self.step_policy and not dispatch_after_award:
+        retain_submission_plan = self.reuse_ida_quantity_dispatch and auction in {"IDA2", "IDA3"}
+        if self.step_policy and not dispatch_after_award and (inputs.stepped_auction or not retain_submission_plan):
             if inputs.stepped_auction:
                 steps = getattr(result, f"{auction.lower()}_bid_steps")
                 self.offers.setdefault(day, {})[auction] = [asdict(step) for step in steps if step.quantity_mwh > 0]
@@ -1178,7 +1182,10 @@ class ContinuousReplay:
         self.publications.append({"delivery_day": day, "auction": auction,
             "published_at": event.at.isoformat(), "booked_cashflow_eur": self.market.cashflow_eur - previous,
             "booked_trades": len(self.submitted[day][auction])})
-        if self.step_policy:
+        # The committed position feeds the grid tracker immediately. Keep the
+        # DA refresh and refresh any later auction that actually submitted steps.
+        if self.step_policy and (not self.reuse_ida_quantity_dispatch or auction == "DA"
+                                or (auction in {"IDA2", "IDA3"} and auction in self.offers.get(day, {}))):
             self._submit(event, dispatch_after_award=True)
 
     def _update_projection_actuals(self):

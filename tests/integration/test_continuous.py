@@ -141,6 +141,58 @@ def _read(destination, filename):
     return json.loads((destination / "json" / filename).read_text())
 
 
+def test_stepped_replay_reuses_quantity_plans_after_publication(continuous_config, tmp_path, monkeypatch):
+    """Keep fixed awards, dispatch plans and the IDA2 information cutoff with five solves."""
+    from bess_pv_trading.simulation.da_contingent_inputs import DAPriceLaw
+    from bess_pv_trading.simulation.realtime_control import provisional_ida3_orders
+
+    config = continuous_config
+    config["auction_steps"] = dict(enabled=True, policy="stepped", stepped_auctions=["DA", "IDA1"],
+        reuse_ida_quantity_dispatch=True, marginal_fill_fraction=1.0, continuation=False,
+        price_bounds={"DA": [-500, 4000], "IDA1": [-500, 4000]},
+        profit_cvar_weight=0., profit_cvar_confidence=.9)
+    prepared, _ = _prepared(config, one_day=True)
+    day = prepared["days"][0]
+    daily = prepared["days_data"][day]
+    daily["step_laws"] = {
+        auction: DAPriceLaw(np.array([.5, .5]), np.stack((daily["prices"][auction] - 5,
+            daily["prices"][auction] + 5)), ((-500., 60., 80., 4000.),) * len(daily["grid"].interval_ids), {})
+        for auction in ("DA", "IDA1")
+    }
+    replay = _module().ContinuousReplay(config, prepared, "integrated", tmp_path / "retained_quantity")
+    publish = replay._publish
+    products = daily["grid"].interval_ids
+    ida3 = next(event for event in daily["schedule"] if event.auction == "IDA3")
+
+    def check_publication(event):
+        auction = event.payload.event.auction
+        if auction in {"IDA2", "IDA3"}:
+            snapshot = replay.plan_snapshots[day][auction]
+            quantities = replay.submitted[day][auction].copy()
+        if auction == "IDA2":
+            assert provisional_ida3_orders(replay, day, products, event.at, "ida2_plan") == {}
+        publish(event)
+        if auction == "IDA1":
+            assert auction in replay.known[day]
+            for product in products:
+                expected_mwh = sum(orders[product] for orders in replay.submitted[day].values())
+                assert replay._commands(product)[3] == pytest.approx(expected_mwh / .25)
+        if auction in {"IDA2", "IDA3"}:
+            assert replay.plan_snapshots[day][auction] is snapshot
+            assert replay.submitted[day][auction] == quantities
+        if auction == "IDA2":
+            forecasts = provisional_ida3_orders(replay, day, products, event.at, "ida2_plan")
+            assert set(forecasts) == {products[index] for index in ida3.eligible_intervals}
+            for row in snapshot:
+                key = row["interval_id"]
+                if key in forecasts:
+                    assert forecasts[key][0] == row["planned_trade_IDA3_mwh"]
+
+    monkeypatch.setattr(replay, "_publish", check_publication)
+    replay.run()
+    assert [item["current_auction"] for item in replay.solves] == ["DA", "DA", "IDA1", "IDA2", "IDA3"]
+
+
 def test_linear_soh_continuous_checkpoint_resume(continuous_config, tmp_path):
     """The grid-tracking pipeline commits health and restores the checkpoint."""
     config = continuous_config

@@ -26,6 +26,15 @@ from bess_pv_trading.simulation.xbid_market import LOT_MWH
 WEIGHTS = {"k25": None, "profit_dp": 0., "imbalance_dp_100": 100., "imbalance_dp_500": 500.}
 
 
+def set_terminal_penalty(config, penalty):
+    """Set the shared XBID soft-target penalty for K25 and all DP arms."""
+    if penalty is not None:
+        if not np.isfinite(penalty) or penalty < 0:
+            raise ValueError("Terminal SOC penalty must be finite and nonnegative")
+        config["realtime_mpc"]["terminal_inventory_penalty_eur_per_mwh"] = penalty
+    return config["realtime_mpc"]["terminal_inventory_penalty_eur_per_mwh"]
+
+
 def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight):
     """Apply a reward for reducing forecast imbalance below the no-trade path."""
     if not np.isfinite(weight) or weight < 0:
@@ -210,12 +219,14 @@ def main():
     parser.add_argument("--end", type=date.fromisoformat, default=date(2026, 7, 4))
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--lookback-minutes", type=int, default=60)
+    parser.add_argument("--terminal-penalty-eur-per-mwh", type=float)
     args = parser.parse_args()
     if args.end < args.start or args.workers < 1 or not 1 <= args.lookback_minutes <= 60:
         parser.error("Require ordered delivery days, positive worker count and a 1–60 minute liquidity window")
     output = args.output.resolve()
     config = read_config(ROOT / "configs/research/da_ida1_xbid_2026.yaml", args.data_root.resolve(), 910,
                          args.start.isoformat(), args.end.isoformat(), 2)
+    terminal_penalty = set_terminal_penalty(config, args.terminal_penalty_eur_per_mwh)
     config["imbalance_dp_pilot"] = {
         "source_sha256": file_sha256(Path(__file__)),
         "market_source_sha256": file_sha256(Path(__file__).with_name("run_xbid_quantile_backstop.py")),
@@ -226,6 +237,7 @@ def main():
         receipt = prepare(910, config, output)
         plan = {"farm": 910, "days": receipt["days"], "weights": WEIGHTS, "workers": args.workers,
                 "liquidity_lookback_minutes": args.lookback_minutes,
+                "terminal_inventory_penalty_eur_per_mwh": terminal_penalty,
                 "commercial_horizon_minutes": config["xbid"]["horizon_minutes"], "status": "running"}
         _atomic_json(output / "study.json", plan)
         summaries, daily = [], []

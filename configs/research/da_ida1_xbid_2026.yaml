@@ -43,6 +43,7 @@ xbid:
 auction_steps:
   stepped_auctions: [DA, IDA1]
   scenario_auctions: [DA, IDA1]
+  reuse_ida_quantity_dispatch: true
   continuous_imbalance: true
   delivery_price_bounds:
     '2026-05-29': {DA: [-600, 4000]}

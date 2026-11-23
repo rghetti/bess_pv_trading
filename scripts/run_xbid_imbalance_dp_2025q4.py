@@ -13,7 +13,7 @@ import pandas as pd
 
 from run_da_ida1_xbid_2026 import (ROOT, batch_lock, check_coverage, file_sha256,
                                   initialize_worker, progress, read_config)
-from run_xbid_imbalance_dp_pilot import WEIGHTS, run_policy
+from run_xbid_imbalance_dp_pilot import WEIGHTS, run_policy, set_terminal_penalty
 from bess_pv_trading.simulation.auction_step_policy import _price_bounds
 from bess_pv_trading.simulation.continuous import _atomic_json, _configuration_fingerprint
 from bess_pv_trading.simulation.continuous_inputs import _fingerprint, prepare_continuous_inputs
@@ -75,10 +75,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--terminal-penalty-eur-per-mwh", type=float)
     args = parser.parse_args()
     output = args.output.resolve()
     config = read_config(ROOT / "configs/research/da_ida1_xbid_2026.yaml", args.data_root.resolve(),
                          910, str(FIRST), str(LAST), 2)
+    terminal_penalty = set_terminal_penalty(config, args.terminal_penalty_eur_per_mwh)
     config["imbalance_dp_pilot"] = {
         "source_sha256": file_sha256(Path(__file__).with_name("run_xbid_imbalance_dp_pilot.py")),
         "market_source_sha256": file_sha256(Path(__file__).with_name("run_xbid_quantile_backstop.py")),
@@ -91,6 +93,7 @@ def main():
         if days != receipt["days"]:
             raise ValueError("Q4 preflight and checked delivery periods disagree")
         plan = {"farm": 910, "days": days, "weights": WEIGHTS, "workers": 4, "liquidity_lookback_minutes": 15,
+                "terminal_inventory_penalty_eur_per_mwh": terminal_penalty,
                 "commercial_horizon_minutes": config["xbid"]["horizon_minutes"], "status": "running"}
         _atomic_json(output / "study.json", plan)
         summaries, daily = [], []

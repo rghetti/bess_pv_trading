@@ -23,6 +23,10 @@ def provisional_ida3_orders(replay, day, products, cutoff, mode):
     submitted = replay.submitted[day]
     if mode == "submitted_only" or "IDA2" not in submitted or "IDA3" in submitted:
         return {}
+    # Submission plans can drive dispatch as soon as the quantity binds.
+    # Release their provisional IDA3 quantity to XBID at IDA2 publication.
+    if getattr(replay, "reuse_ida_quantity_dispatch", False) and "IDA2" not in replay.known[day]:
+        return {}
     participating = replay.config.get("gme_oracle_experiment", {}).get("participating_auctions")
     if participating is not None and "IDA3" not in participating:
         return {}
