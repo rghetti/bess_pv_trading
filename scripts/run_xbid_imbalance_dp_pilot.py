@@ -104,6 +104,62 @@ def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight):
         "forward_path_feasible": bool(valid), "within_no_order_imbalance_envelope": bool(backed)})
 
 
+def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction):
+    """Search multiplier solutions and execute only a forward-verified cap-feasible plan."""
+    started = perf_counter()
+    if not 0 < fraction < 1:
+        raise ValueError("Required imbalance reduction must be between zero and one")
+    tolerance = 1e-8
+    intrinsic = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=0.)
+    reference = intrinsic.diagnostics["no_order_absolute_imbalance_mwh"]
+    cap = (1 - fraction) * reference
+
+    def meets_cap(candidate):
+        return candidate.diagnostics["forecast_absolute_imbalance_mwh"] <= cap + tolerance
+
+    def profit(candidate):
+        return _objective(inputs, candidate.plan, candidate.diagnostics["projected_xbid_cash_eur"], fee)
+
+    calls, multiplier = 1, 0.
+    chosen = intrinsic if meets_cap(intrinsic) else None
+    if chosen is None and any(buys + sells):
+        # Locate a qualifying reduction, then refine near the profit/reduction trade-off.
+        lower = 0.
+        for upper in (500., 1_000_000.):
+            candidate = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=upper)
+            calls += 1
+            if meets_cap(candidate):
+                chosen, multiplier = candidate, upper
+                break
+            lower = upper
+        if chosen is not None:
+            for _ in range(5):
+                trial = np.sqrt(lower * upper) if lower else upper / 2
+                candidate = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=trial)
+                calls += 1
+                if meets_cap(candidate):
+                    upper = trial
+                    if profit(candidate) > profit(chosen):
+                        chosen, multiplier = candidate, trial
+                else:
+                    lower = trial
+
+    if chosen is None:
+        no_trade = _replay_plan(inputs, np.zeros(len(inputs.grid.interval_ids), dtype=int))
+        value = _objective(inputs, no_trade, 0., fee)
+        chosen = TrackerResult("imbalance_cap_not_found", no_trade, {
+            "net_plan_value_eur": value, "zero_trade_plan_value_eur": value,
+            "projected_xbid_cash_eur": 0., "no_order_absolute_imbalance_mwh": reference,
+            "forecast_absolute_imbalance_mwh": reference, "forward_path_feasible": True,
+            "within_no_order_imbalance_envelope": True})
+        multiplier = None
+    return TrackerResult(chosen.status, chosen.plan, {**chosen.diagnostics,
+        "runtime_seconds": perf_counter() - started, "net_plan_value_eur": float(profit(chosen)),
+        "required_reduction_fraction": fraction, "imbalance_cap_mwh": cap,
+        "imbalance_cap_met": meets_cap(chosen), "multiplier_search_eur_per_mwh": multiplier,
+        "multiplier_search_solves": calls, "planning_xbid_fee_eur_per_mwh": fee})
+
+
 class MatchedDPControl(XbidControl):
     """Run the DP through the fixed-window hook used by the existing two-hour policies."""
 
@@ -119,8 +175,14 @@ class MatchedDPControl(XbidControl):
         month = self.replay.fees.month(cutoff)
         volume = self.replay.fees.starting_volume(self.replay.market.transaction_fee_state, month)
         fee = self.replay.fees.increment(month, volume, LOT_MWH) / LOT_MWH
-        weight = self.replay.config["imbalance_dp_pilot"]["weight"]
-        result = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=weight)
+        settings = self.replay.config["imbalance_dp_pilot"]
+        weight = settings["weight"]
+        requirement = settings.get("required_reduction_fraction")
+        if requirement is None:
+            result = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=weight)
+        else:
+            result = solve_imbalance_capped_dp(inputs, buys, sells,
+                fee=fee + settings["xbid_surcharge_eur_per_mwh"], fraction=requirement)
         plan = result.plan
         decision.update(status=result.status, has_plan=True, imbalance_weight_eur_per_mwh=weight,
                         horizon_start_utc=grid.starts[0].isoformat(), horizon_end_utc=grid.ends[-1].isoformat(),
@@ -158,13 +220,15 @@ class MatchedDPReplay(ContinuousReplay):
         return super()._events()
 
 
-def run_policy(policy, base_config, output, receipt):
+def run_policy(policy, base_config, output, receipt, *, prepared_path=None, echo_progress=False):
     config = deepcopy(base_config)
     weight = WEIGHTS[policy]
     config["imbalance_dp_pilot"]["weight"] = weight
     config["xbid"]["adviser_policy"] = "dispatch_residual" if weight is None else "forecast_reservation"
-    with (output / "prepared.pkl").open("rb") as stream:
+    with (prepared_path or output / "prepared.pkl").open("rb") as stream:
         prepared = pickle.load(stream)
+    if prepared["input_fingerprint"] != receipt["input_fingerprint"]:
+        raise ValueError(f"Prepared inputs changed for {policy}")
     lookback = config["imbalance_dp_pilot"]["lookback_minutes"]
     prepared["xbid_market"] = WindowedMarket.from_database(
         Path(config["_project_root"]) / config["xbid"]["database"],
@@ -180,6 +244,8 @@ def run_policy(policy, base_config, output, receipt):
         with (output / f"{policy}.log").open("a", buffering=1) as log:
             def progress(message):
                 print(message, file=log, flush=True)
+                if echo_progress:
+                    print(message, flush=True)
             MatchedDPReplay(config, prepared, "integrated", destination, resume=destination.exists(), progress=progress).run()
     summary, daily = audit_arm(destination, skipped_auctions=receipt["skipped_auctions"])
     audit_proxy_fills(destination)
@@ -207,6 +273,20 @@ def run_policy(policy, base_config, output, receipt):
         summary["cutoffs_with_forecast_imbalance"] = int(decisions.no_order_absolute_imbalance_mwh.gt(1e-8).sum())
         summary["cutoffs_reducing_forecast_imbalance"] = int((decisions.no_order_absolute_imbalance_mwh
                                                           - decisions.forecast_absolute_imbalance_mwh).gt(1e-8).sum())
+        settings = config["imbalance_dp_pilot"]
+        if "required_reduction_fraction" in settings:
+            cap = decisions.no_order_absolute_imbalance_mwh * (1 - settings["required_reduction_fraction"])
+            meets_cap = decisions.forecast_absolute_imbalance_mwh.le(cap + 1e-8)
+            if (not np.allclose(decisions.imbalance_cap_mwh, cap, rtol=0, atol=1e-10)
+                    or not decisions.imbalance_cap_met.isin([True, False]).all()
+                    or not np.array_equal(decisions.imbalance_cap_met, meets_cap)
+                    or not fills.cutoff_utc.isin(decisions.cutoff_utc[meets_cap]).all()):
+                raise ValueError("A capped XBID execution did not respect the forecast imbalance requirement")
+            surcharge = float(fills.signed_mwh.abs().sum()) * settings["xbid_surcharge_eur_per_mwh"]
+            summary.update(cutoffs_meeting_positive_imbalance_cap=int(
+                    (meets_cap & decisions.no_order_absolute_imbalance_mwh.gt(1e-8)).sum()),
+                cutoffs_without_qualifying_plan=int((~meets_cap).sum()),
+                xbid_surcharge_eur=surcharge, net_eur_after_xbid_surcharge=summary["net_eur"] - surcharge)
     print(f"{policy} audited for {len(daily)} delivery days", flush=True)
     return {"policy": policy, "weight_eur_per_mwh": weight, "lookback_minutes": lookback, **summary}, daily
 

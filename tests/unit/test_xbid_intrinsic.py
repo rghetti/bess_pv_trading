@@ -1,6 +1,7 @@
 """Check the physical and economic rolling-intrinsic recurrence independently."""
 from dataclasses import replace
 from itertools import product
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,6 +18,35 @@ def _unit_battery(pv, commitments, energy=0.):
     return replace(case, plant=replace(case.plant, battery=battery),
                    degradation=replace(case.degradation, cost_eur_per_mwh_throughput=0.),
                    settings=replace(case.settings, terminal_inventory_mode="none"))
+
+
+@pytest.fixture
+def capped_solver(monkeypatch):
+    """Load the experimental controller from the campaign scripts."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+    from run_xbid_imbalance_dp_pilot import solve_imbalance_capped_dp
+
+    return solve_imbalance_capped_dp
+
+
+def test_imbalance_cap_can_require_an_uneconomic_buyback(capped_solver):
+    case = _unit_battery([0., 0.], [3 * LOT_MWH, 0.])
+    result = capped_solver(case, [[(90., 1)], []], [[], []], fee=.10, fraction=1 / 3)
+
+    np.testing.assert_array_equal(result.plan.signed_lots, [-1, 0])
+    assert result.diagnostics["imbalance_cap_met"]
+    assert result.diagnostics["forecast_absolute_imbalance_mwh"] == pytest.approx(2 * LOT_MWH)
+    assert result.diagnostics["net_plan_value_eur"] == pytest.approx(-(90 + .10) * LOT_MWH)
+
+
+def test_imbalance_cap_does_not_book_a_partial_reduction(capped_solver):
+    case = _unit_battery([0.], [6 * LOT_MWH])
+    result = capped_solver(case, [[(90., 1)]], [[]], fee=.10, fraction=1 / 3)
+
+    np.testing.assert_array_equal(result.plan.signed_lots, [0])
+    assert result.status == "imbalance_cap_not_found"
+    assert not result.diagnostics["imbalance_cap_met"]
+    assert result.diagnostics["forecast_absolute_imbalance_mwh"] == pytest.approx(6 * LOT_MWH)
 
 
 def test_intrinsic_uses_visible_depth_beyond_two_hours_and_charges_each_side():
