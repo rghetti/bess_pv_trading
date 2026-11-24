@@ -285,6 +285,9 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prep
         if config["xbid"].get("remainder_of_delivery_day"):
             zone = config["gme_oracle_experiment"]["timezone"]
             in_window = delivery.dt.tz_convert(zone).dt.date.eq(cutoff.dt.tz_convert(zone).dt.date)
+            extension = config["xbid"].get("cross_midnight_minutes", 0)
+            if extension:
+                in_window |= delivery <= cutoff + pd.Timedelta(minutes=extension)
         else:
             in_window = delivery <= cutoff + pd.Timedelta(minutes=config["xbid"]["horizon_minutes"])
         if (not ((delivery > cutoff) & in_window).all()

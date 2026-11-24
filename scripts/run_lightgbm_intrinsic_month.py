@@ -56,6 +56,8 @@ def main():
     base_config['continuous_optimization'].update(start_date=receipt['days'][0], end_date=receipt['days'][-1], context_end_date=receipt['days'][-1])
     base_config['solver']['threads'] = 1
     base_config['xbid']['remainder_of_delivery_day'] = True
+    base_config['xbid']['cross_midnight_minutes'] = 60
+    base_config['xbid']['terminal_soc_policy'] = 'midnight_in_trading_window'
     identity = _fingerprint({'source': cache['input_fingerprint'], 'lightgbm': file_sha256(args.forecasts),
                              'quantile_offsets': 'chronos_da', 'script': file_sha256(Path(__file__))})
     original['input_fingerprint'] = identity
