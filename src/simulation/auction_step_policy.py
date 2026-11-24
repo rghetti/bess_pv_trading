@@ -29,8 +29,10 @@ def prepare_curves(config, prepared, *, prior_before=None):
     fits = {}
     start = settings.get("calibration_start", "2025-10-01")
     gates = {}
+    prior_gates = {}
     for day, daily in prepared["days_data"].items():
         for gate in daily["schedule"]:
+            prior_gates.setdefault(gate.auction, gate)
             if prior_before is None or pd.Timestamp(day).date() >= prior_before:
                 gates.setdefault(gate.auction, gate)
     metadata = provider.provenance["metadata"]
@@ -72,6 +74,9 @@ def prepare_curves(config, prepared, *, prior_before=None):
         prior = DAPriceCalibration(float(np.log(2.)), {
             "method": "fixed_exponential_correlation_prior", "half_life_hours": 1.,
             "latest_assumed_label_publication_utc": "1970-01-01T00:00:00Z"})
+        for name in scenario_auctions:
+            if name not in fits and name in prior_gates:
+                fits[name] = prior
     for day, daily in prepared["days_data"].items():
         daily["step_laws"] = {}
         for gate in daily["schedule"]:
