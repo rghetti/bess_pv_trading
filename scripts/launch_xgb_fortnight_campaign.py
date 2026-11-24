@@ -4,7 +4,9 @@ from datetime import date, timedelta
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from bess_pv_trading.simulation.continuous import _atomic_json
 
 
