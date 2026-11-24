@@ -28,7 +28,7 @@ def main():
     latest = pd.read_csv(NEW)
     records = []
     with PdfPages(DESTINATION / 'annual_comparison_slides.pdf') as pdf:
-        for farm in (910, 345):
+        for display_farm, farm in ((1, 910), (2, 345)):
             da_arm = latest[(latest.farm == farm) & latest.arm.eq('da_quantity_5')]
             if len(da_arm) != 1 or da_arm.iloc[0].days != 365:
                 raise ValueError(f'Incomplete DA rolling-intrinsic aggregation for farm {farm}')
@@ -59,10 +59,12 @@ def main():
             rows = [greedy, auction, candidate]
             if max(abs(row['pv_mwh'] - greedy['pv_mwh']) for row in rows) > 1e-5:
                 raise ValueError('PV production is not matched')
-            labels = ['DA + rolling intrinsic', 'Four auctions, no XBID', 'USI algorithm']
-            colors = ['#4878a3', '#7b7b7b', '#c9541c']
+            ordered = sorted(zip(rows, ['DA + rolling intrinsic', 'Four auctions, no XBID', 'USI algorithm'],
+                                 ['#4878a3', '#7b7b7b', '#c9541c']),
+                             key=lambda item: item[0]['net_eur_per_mw_ac_pv_year'])
+            rows, labels, colors = map(list, zip(*ordered))
             fig, axes = plt.subplots(1, 2, figsize=(16, 9), gridspec_kw={'wspace': .4})
-            fig.suptitle(f'Historical backtest of co-located PV + BESS in Italian NORD | Farm {farm}\nOctober 2025 – September 2026', fontsize=23, y=.96)
+            fig.suptitle(f'Historical backtest of co-located PV + BESS in Italian NORD | Farm {display_farm}\nOctober 2025 – September 2026', fontsize=23, y=.96)
             values = [[row['imbalance_pct_pv'] for row in rows], [row['net_eur_per_mw_ac_pv_year'] for row in rows]]
             titles = ['Absolute imbalance (% of PV production)', 'Net profit (€/MW AC PV/year)']
             for ax, data, title in zip(axes, values, titles):
@@ -84,11 +86,11 @@ def main():
             fig.text(.5, .16, f'PV: {pv_capacity:g} MW AC  |  Production before curtailment: {greedy["pv_mwh"]:,.2f} MWh', ha='center', fontsize=13)
             fig.text(.5, .125, f'Battery: {battery["max_power_mw"]:g} MW / {battery["capacity_mwh"]:g} MWh  |  {efficiency:.0f}% round-trip efficiency', ha='center', fontsize=13)
             fig.subplots_adjust(left=.20, right=.96, top=.76, bottom=.22)
-            fig.savefig(DESTINATION / f'farm_{farm}_annual_comparison.png', dpi=180, facecolor='white')
+            fig.savefig(DESTINATION / f'farm_{display_farm}_annual_comparison.png', dpi=180, facecolor='white')
             pdf.savefig(fig, facecolor='white')
             plt.close(fig)
             for label, row in zip(labels, rows):
-                records.append({'farm': farm, 'strategy': label, 'net_profit_eur': row['net_eur_after_xbid_surcharge'],
+                records.append({'farm': display_farm, 'strategy': label, 'net_profit_eur': row['net_eur_after_xbid_surcharge'],
                     'net_eur_per_mw_pv_year': row['net_eur_per_mw_ac_pv_year'], 'imbalance_pct_pv': row['imbalance_pct_pv'],
                     'curtailment_pct_pv': row['curtailment_pct_pv'], 'pv_mwh': row['pv_mwh'],
                     'source': row.get('source', 'continuous annual replay')})
