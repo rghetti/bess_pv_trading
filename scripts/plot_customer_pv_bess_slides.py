@@ -29,7 +29,14 @@ def main():
     records = []
     with PdfPages(DESTINATION / 'annual_comparison_slides.pdf') as pdf:
         for farm in (910, 345):
-            greedy = old_result(farm, 'da_only_xbid_greedy')
+            da_arm = latest[(latest.farm == farm) & latest.arm.eq('da_quantity_5')]
+            if len(da_arm) != 1 or da_arm.iloc[0].days != 365:
+                raise ValueError(f'Incomplete DA rolling-intrinsic aggregation for farm {farm}')
+            da_arm = da_arm.iloc[0]
+            greedy = {'net_eur_after_xbid_surcharge': float(da_arm.net_eur_after_xbid_surcharge),
+                'net_eur_per_mw_ac_pv_year': float(da_arm.net_eur_per_mw_pv_year),
+                'imbalance_pct_pv': float(da_arm.imbalance_pct_pv), 'pv_mwh': float(da_arm.pv_mwh),
+                'curtailment_pct_pv': float(da_arm.curtailment_pct_pv), 'source': 'monthly replay'}
             auction = old_result(farm, 'four_auctions_grid_tracking')
             latest_arm = latest[(latest.farm == farm) & latest.arm.eq('stepped_four_auctions_30')]
             if len(latest_arm) != 1 or latest_arm.iloc[0].days != 365:
@@ -52,7 +59,7 @@ def main():
             rows = [greedy, auction, candidate]
             if max(abs(row['pv_mwh'] - greedy['pv_mwh']) for row in rows) > 1e-5:
                 raise ValueError('PV production is not matched')
-            labels = ['DA + XBID greedy', 'Four auctions, no XBID', 'USI algorithm']
+            labels = ['DA + rolling intrinsic', 'Four auctions, no XBID', 'USI algorithm']
             colors = ['#4878a3', '#7b7b7b', '#c9541c']
             fig, axes = plt.subplots(1, 2, figsize=(16, 9), gridspec_kw={'wspace': .4})
             fig.suptitle(f'Historical backtest of co-located PV + BESS in Italian NORD | Farm {farm}\nOctober 2025 – September 2026', fontsize=23, y=.96)
@@ -76,11 +83,6 @@ def main():
                     ax.text(value + max(data) * .015, index, text, va='center', fontsize=13)
             fig.text(.5, .16, f'PV: {pv_capacity:g} MW AC  |  Production before curtailment: {greedy["pv_mwh"]:,.2f} MWh', ha='center', fontsize=13)
             fig.text(.5, .125, f'Battery: {battery["max_power_mw"]:g} MW / {battery["capacity_mwh"]:g} MWh  |  {efficiency:.0f}% round-trip efficiency', ha='center', fontsize=13)
-            fig.text(.5, .075, 'Historical executed trades used as 15-minute, linearly decaying liquidity proxies. Net profit includes wear and €0.10/MWh XBID surcharge.', ha='center', fontsize=9)
-            note = ('USI uses independent monthly replays with SOC reset at each month boundary; baselines carry SOC through the year.'
-                    if candidate['source'] == 'monthly replay' else
-                    'All three strategies carry SOC through the annual replay.')
-            fig.text(.5, .05, note, ha='center', fontsize=9)
             fig.subplots_adjust(left=.20, right=.96, top=.76, bottom=.22)
             fig.savefig(DESTINATION / f'farm_{farm}_annual_comparison.png', dpi=180, facecolor='white')
             pdf.savefig(fig, facecolor='white')
