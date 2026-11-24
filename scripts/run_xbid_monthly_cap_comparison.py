@@ -23,6 +23,9 @@ ARMS = {
     "four_auction_quantity_intrinsic_10": (GATES, "point", "base", .10, 120),
     "stepped_intrinsic_30_3h": (GATES, "stepped", "enhanced", .30, 180),
 }
+# The scheduler can change independently of the replay recipe. Retain the
+# recipe identity used in the first monthly checkpoints (commit 307d3e9).
+RECIPE_SHA256 = "281508b9386432d9b93a97e85968be64fce8248c53c280031aa0a15f75fc52d8"
 
 
 def select_month(prepared, days):
@@ -93,38 +96,45 @@ def prepare(output, annual_receipt):
     print(f"Prepared {len(months)} months", flush=True)
 
 
-def run_month(data, output, farm):
-    """Run each arm in sequence within the month, with SOC carried across days."""
+def run_month(data, output, farm, arms):
+    """Run the selected arms with independent locks and durable audit results."""
     receipt = json.loads((output / "preflight.json").read_text())
-    days = receipt["days"]
-    code = _fingerprint([file_sha256(Path(__file__)),
+    code = _fingerprint([RECIPE_SHA256,
                          file_sha256(Path(__file__).with_name("run_xbid_imbalance_dp_pilot.py"))])
-    for cache in receipt["caches"].values():
+    for kind in dict.fromkeys(ARMS[name][2] for name in arms):
+        cache = receipt["caches"][kind]
         if file_sha256(Path(cache["path"])) != cache["sha256"]:
             raise ValueError("Monthly cache checksum changed")
-    rows = []
-    for name, (gates, policy, kind, cap, minutes) in ARMS.items():
-        config = study_config(data, farm)
-        config["continuous_optimization"].update(start_date=days[0], end_date=days[-1], context_end_date=days[-1])
-        config["solver"]["threads"] = 1
-        config["gme_oracle_experiment"]["participating_auctions"] = gates
-        config["auction_steps"]["policy"] = policy
-        config["xbid"].update(horizon_minutes=minutes, remainder_of_delivery_day=False)
-        config["realtime_mpc"]["terminal_inventory_penalty_eur_per_mwh"] = 150.
-        config["imbalance_dp_pilot"].update(required_reduction_fraction=cap, monthly_code_sha256=code)
-        cache = receipt["caches"][kind]
-        print(f"{days[0][:7]} | starting {name}", flush=True)
-        totals, daily = run_policy("profit_dp", config, output, {**receipt, **cache},
-                                   prepared_path=Path(cache["path"]), echo_progress=True, label=name)
-        rows.append({**totals, "delivery_days": len(daily), "pv_capacity_mw": config["farms"][str(farm)]["ac_capacity_kw"] / 1000,
-                     "equivalent_full_cycles": float(daily.throughput_mwh.sum()) / (2 * config["battery"]["capacity_mwh"])})
-    _atomic_json(output / "audited_totals.json", rows)
+    days = receipt["days"]
+    for name in arms:
+        with batch_lock(output / ".arm_locks" / name):
+            gates, policy, kind, cap, minutes = ARMS[name]
+            config = study_config(data, farm)
+            config["continuous_optimization"].update(start_date=days[0], end_date=days[-1], context_end_date=days[-1])
+            config["solver"]["threads"] = 1
+            config["gme_oracle_experiment"]["participating_auctions"] = gates
+            config["auction_steps"]["policy"] = policy
+            config["xbid"].update(horizon_minutes=minutes, remainder_of_delivery_day=False)
+            config["realtime_mpc"]["terminal_inventory_penalty_eur_per_mwh"] = 150.
+            config["imbalance_dp_pilot"].update(required_reduction_fraction=cap, monthly_code_sha256=code)
+            cache = receipt["caches"][kind]
+            print(f"{days[0][:7]} | starting {name}", flush=True)
+            totals, daily = run_policy("profit_dp", config, output, {**receipt, **cache},
+                                       prepared_path=Path(cache["path"]), echo_progress=True, label=name)
+            _atomic_json(output / f"audited_{name}.json", {
+                **totals, "delivery_days": len(daily),
+                "pv_capacity_mw": config["farms"][str(farm)]["ac_capacity_kw"] / 1000,
+                "equivalent_full_cycles": float(daily.throughput_mwh.sum()) / (2 * config["battery"]["capacity_mwh"])})
 
 
 def report(output):
     """Aggregate reconciled monthly cash and energy over the whole year."""
     receipt = json.loads((output / "preflight.json").read_text())
     paths = [output / month / "audited_totals.json" for month in receipt["months"]]
+    for path in paths:
+        arm_paths = [path.parent / f"audited_{name}.json" for name in ARMS]
+        if all(item.is_file() for item in arm_paths):
+            _atomic_json(path, [json.loads(item.read_text()) for item in arm_paths])
     if not all(path.is_file() for path in paths):
         return False
     monthly = pd.DataFrame(row | {"month": path.parent.name} for path in paths for row in json.loads(path.read_text()))
@@ -152,6 +162,7 @@ def main():
     action.add_argument("--report", action="store_true")
     parser.add_argument("--data-root", type=Path)
     parser.add_argument("--farm", type=int, default=910)
+    parser.add_argument("--arm", choices=tuple(ARMS), action="append")
     args = parser.parse_args()
     output = args.output.resolve()
     configure_worker_threads(1, False)
@@ -161,8 +172,9 @@ def main():
     elif args.month:
         if args.data_root is None or args.month not in json.loads((output / "preflight.json").read_text())["months"]:
             parser.error("Monthly replay requires a preflighted month and --data-root")
-        with batch_lock(output / args.month):
-            run_month(args.data_root.resolve(), output / args.month, args.farm)
+        if args.arm and len(set(args.arm)) != len(args.arm):
+            parser.error("Specify each arm only once")
+        run_month(args.data_root.resolve(), output / args.month, args.farm, args.arm or ARMS)
     elif not report(output):
         print("Monthly audit results are still pending", flush=True)
         raise SystemExit(1)
