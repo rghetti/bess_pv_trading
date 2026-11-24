@@ -38,11 +38,14 @@ def main():
             if not message.startswith('Forecast preflight ') or int(message.split()[2].split('/')[0]) % 100 == 0:
                 print(f'{segment} preflight | {message}', flush=True)
         prepared = prepare_continuous_inputs(config, progress=progress)
+        requested_days = {pd.Timestamp(day).date() for day in prepared['days']}
+        provider = prepared['energy_price_provider']
+        provider.curves = {key: curve for key, curve in provider.curves.items() if key[0] in requested_days}
         checksum = file_sha256(data / OVERLAY)
         expected = json.loads((data / OVERLAY.with_name('manifest.json')).read_text())['predictions_sha256']
         if checksum != expected:
             raise ValueError('Revised DA forecast checksum mismatch')
-        evidence = overlay_da(prepared['energy_price_provider'], data / OVERLAY, checksum)
+        evidence = overlay_da(provider, data / OVERLAY, checksum)
         if sum(row['target'] == 'DA' for row in evidence) != len(prepared['days']):
             raise ValueError('Incomplete revised DA forecasts')
         calibration = prepare_curves(config, prepared, prior_before=date(2026, 1, 1))
