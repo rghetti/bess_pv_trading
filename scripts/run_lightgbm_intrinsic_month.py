@@ -60,6 +60,7 @@ def main():
                              'quantile_offsets': 'chronos_da', 'script': file_sha256(Path(__file__))})
     original['input_fingerprint'] = identity
     output = args.output / args.month
+    output.mkdir(parents=True, exist_ok=True)
     for name, auctions, policy, cap, terminal in [
         ('da_quantity_5', ['DA'], 'point', .05, 50.),
         ('stepped_four_auctions_30', ['DA', 'IDA1', 'IDA2', 'IDA3'], 'stepped', .30, 150.),
