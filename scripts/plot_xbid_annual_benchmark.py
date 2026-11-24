@@ -13,15 +13,11 @@ import pandas as pd
 
 
 LABELS = {
-    "da_only_xbid_greedy": "DA + greedy XBID",
-    "four_auctions_grid_tracking": "Four auctions, no XBID",
-    "four_auctions_xbid_greedy": "Four auctions + greedy XBID",
-    "stepped_xbid_k25": "Stepped auctions + greedy XBID",
-    "quantity_intrinsic_10": "Point auctions + intrinsic, 10%",
-    "stepped_intrinsic_30": "Stepped auctions + intrinsic, 30%",
-    "stepped_intrinsic_30_rest_of_day": "Stepped + intrinsic, 30%, rest of day",
+    "da_only_xbid_greedy": "DA + XBID",
+    "four_auctions_grid_tracking": "Multi auction participant",
+    "stepped_intrinsic_30": "USI algorithm",
 }
-COLORS = ["#4377a3", "#777777", "#285f90", "#16847d", "#d58a36", "#c25620", "#884f91"]
+COLORS = ["#4377a3", "#777777", "#c25620"]
 
 
 def plot_benchmark(farm_dir, output):
@@ -30,8 +26,8 @@ def plot_benchmark(farm_dir, output):
     frame = pd.read_csv(farm_dir / "audited_comparison.csv").set_index("policy")
     if not frame.index.is_unique:
         raise ValueError("Duplicate benchmark policy")
-    if study["status"] != "complete" or set(study["arms"]) != set(LABELS) or set(frame.index) != set(LABELS):
-        raise ValueError("Expected all seven completed benchmark arms")
+    if study["status"] != "complete" or not set(LABELS).issubset(study["arms"]) or not set(LABELS).issubset(frame.index):
+        raise ValueError("Expected the selected completed benchmark arms")
     frame = frame.loc[list(LABELS)]
     if frame.farm.nunique() != 1 or not (frame.delivery_days == 365).all():
         raise ValueError("Expected one farm with 365 delivery days per arm")
@@ -48,18 +44,18 @@ def plot_benchmark(farm_dir, output):
     config = json.loads(config_path.read_text())
     farm = str(int(frame.farm.iloc[0]))
     pv_mw = config["farms"][farm]["ac_capacity_kw"] / 1000
+    battery = config["battery"]
+    round_trip_efficiency = 100 * battery["combined_charge_efficiency"] * battery["combined_discharge_efficiency"]
     if not np.allclose(frame.net_eur_per_mw_ac_pv_year, frame.net_eur_after_xbid_surcharge / pv_mw):
         raise ValueError("Profit normalization differs from the configured PV capacity")
     for column, numerator in (("curtailment_pct_pv", "curtailed_mwh"), ("imbalance_pct_pv", "imbalance_mwh")):
         if not np.allclose(frame[column], 100 * frame[numerator] / frame.pv_mwh):
             raise ValueError(f"Incorrect PV denominator for {column}")
 
-    # Horizontal bars keep all seven policy labels readable in each panel.
-    fig, axes = plt.subplots(2, 2, figsize=(19, 12), layout="constrained")
+    # Show the two requested metrics for the three selected policies.
+    fig, axes = plt.subplots(1, 2, figsize=(16, 5), layout="constrained")
     fig.suptitle(f"Farm {farm}: annual XBID benchmark | Oct 2025–Sep 2026", fontsize=23)
     metrics = (
-        ("curtailment_pct_pv", "Curtailed PV (% of production)", True),
-        ("wear_eur", "Battery wear (€)", False),
         ("imbalance_pct_pv", "Absolute imbalance (% of production)", True),
         ("net_eur_per_mw_ac_pv_year", "Net profit after XBID surcharge (€/MW AC PV/year)", False),
     )
@@ -79,10 +75,12 @@ def plot_benchmark(farm_dir, output):
         ax.tick_params(axis="y", length=0)
         labels = [f"{value:.2f}%" if percent else f"{value:,.0f}" for value in values]
         ax.bar_label(bars, labels=labels, padding=4, fontsize=10)
-    fig.text(0.5, -0.015,
+    fig.text(0.5, -0.07,
              f"PV: {pv_mw:g} MW AC; production before curtailment: {frame.pv_mwh.iloc[0]:,.2f} MWh. "
-             "Profit includes an additional €0.10/MWh XBID surcharge. 10% and 30% are forecast-imbalance reduction requirements.",
-             ha="center", fontsize=11)
+             "Profit includes an additional €0.10/MWh XBID surcharge.\n"
+             f"Battery: {battery['max_power_mw']:g} MW / {battery['capacity_mwh']:g} MWh; "
+             f"{round_trip_efficiency:g}% round-trip efficiency.",
+             ha="center", fontsize=11, linespacing=1.5)
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=180, bbox_inches="tight", facecolor="white")
     plt.close(fig)
