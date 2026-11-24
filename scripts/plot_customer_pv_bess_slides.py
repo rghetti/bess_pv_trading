@@ -59,7 +59,7 @@ def main():
             rows = [greedy, auction, candidate]
             if max(abs(row['pv_mwh'] - greedy['pv_mwh']) for row in rows) > 1e-5:
                 raise ValueError('PV production is not matched')
-            ordered = sorted(zip(rows, ['DA + rolling intrinsic', 'Four auctions, no XBID', 'USI algorithm'],
+            ordered = sorted(zip(rows, ['DA + rolling intrinsic', 'Multi auction participation, no IDC', 'USI algorithm'],
                                  ['#4878a3', '#7b7b7b', '#c9541c']),
                              key=lambda item: item[0]['net_eur_per_mw_ac_pv_year'])
             rows, labels, colors = map(list, zip(*ordered))
