@@ -31,22 +31,23 @@ def main():
         raise ValueError('Prepared cache checksum differs')
     with Path(cache['path']).open('rb') as stream:
         original = pickle.load(stream)
-    prices = pd.read_parquet(args.forecasts, columns=['delivery_utc', 'lightgbm']).set_index('delivery_utc')
+    prices = pd.read_parquet(args.forecasts, columns=['delivery_utc', 'xgboost']).set_index('delivery_utc')
     prices.index = pd.to_datetime(prices.index, utc=True)
     if not prices.index.is_unique:
         raise ValueError('Duplicate forecast products')
+    chronos_original = deepcopy(original)
     provider = original['energy_price_provider']
     updated = 0
     for key, curve in list(provider.curves.items()):
         if curve.gate != 'DA' or key[1] != 'DA':
             continue
         starts = pd.DatetimeIndex(curve.starts)
-        median = prices.reindex(starts).lightgbm.to_numpy(dtype=float)
+        median = prices.reindex(starts).xgboost.to_numpy(dtype=float)
         if not np.isfinite(median).all():
-            raise ValueError(f'Missing LightGBM prediction {key[0]}')
+            raise ValueError(f'Missing XGBoost prediction {key[0]}')
         values = curve.quantiles + (median - curve.quantiles[:, 4])[:, None]
         values.setflags(write=False)
-        provider.curves[key] = replace(curve, quantiles=values, source='lightgbm_median_chronos_quantile_offsets',
+        provider.curves[key] = replace(curve, quantiles=values, source='xgboost_median_chronos_quantile_offsets',
                                        run_identity=file_sha256(args.forecasts))
         updated += 1
     if updated != len(receipt['days']):
@@ -68,7 +69,8 @@ def main():
         config['auction_steps']['policy'] = policy
         config['realtime_mpc']['terminal_inventory_penalty_eur_per_mwh'] = terminal
         config['imbalance_dp_pilot'].update(required_reduction_fraction=cap, lightgbm_recipe_sha256=file_sha256(Path(__file__)))
-        prepared = deepcopy(original)
+        prepared = deepcopy(original if policy == 'point' else chronos_original)
+        prepared['input_fingerprint'] = identity
         if policy == 'stepped':
             prepared['provenance']['auction_price_calibration'] = prepare_curves(config, prepared, prior_before=pd.Timestamp('2026-01-01').date())
         print(f'{args.month} | {name} starting', flush=True)
