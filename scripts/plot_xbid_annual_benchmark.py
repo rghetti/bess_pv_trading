@@ -54,7 +54,7 @@ def plot_benchmark(farm_dir, output):
 
     # Show the two requested metrics for the three selected policies.
     fig, axes = plt.subplots(1, 2, figsize=(16, 5), layout="constrained")
-    fig.suptitle(f"Farm {farm}: annual XBID benchmark | Oct 2025–Sep 2026", fontsize=23)
+    fig.suptitle("historical backtest of colocated PV+bess in italian nord zone | Oct 2025 - sep 2026", fontsize=21)
     metrics = (
         ("imbalance_pct_pv", "Absolute imbalance (% of production)", True),
         ("net_eur_per_mw_ac_pv_year", "Net profit after XBID surcharge (€/MW AC PV/year)", False),
@@ -76,8 +76,7 @@ def plot_benchmark(farm_dir, output):
         labels = [f"{value:.2f}%" if percent else f"{value:,.0f}" for value in values]
         ax.bar_label(bars, labels=labels, padding=4, fontsize=10)
     fig.text(0.5, -0.07,
-             f"PV: {pv_mw:g} MW AC; production before curtailment: {frame.pv_mwh.iloc[0]:,.2f} MWh. "
-             "Profit includes an additional €0.10/MWh XBID surcharge.\n"
+             f"PV: {pv_mw:g} MW AC; production before curtailment: {frame.pv_mwh.iloc[0]:,.2f} MWh.\n"
              f"Battery: {battery['max_power_mw']:g} MW / {battery['capacity_mwh']:g} MWh; "
              f"{round_trip_efficiency:g}% round-trip efficiency.",
              ha="center", fontsize=11, linespacing=1.5)
