@@ -130,7 +130,8 @@ class XbidControl:
         if remainder:
             extension = pd.Timedelta(minutes=replay.config["xbid"].get("cross_midnight_minutes", 0))
             window_end = max(midnight, cutoff + extension)
-            stop = delivery_starts.searchsorted(window_end, side="right" if window_end > midnight else "left")
+            crosses_midnight = extension > pd.Timedelta(0) and cutoff + extension >= midnight
+            stop = delivery_starts.searchsorted(window_end, side="right" if crosses_midnight else "left")
         elif intrinsic:
             # MI-XBID can already offer the following local delivery day.
             following_midnight = cutoff.tz_convert("Europe/Rome").normalize() + pd.DateOffset(days=2)
