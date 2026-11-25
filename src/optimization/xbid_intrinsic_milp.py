@@ -105,9 +105,12 @@ def solve_imbalance_capped_milp(inputs, buys, sells, *, fee, fraction, solver):
             charge, discharge, _, grid, next_energy, imbalance = _physical_step(model, j, inputs, energy[-1], lots)
             energy.append(next_energy)
             imbalance_path.append(imbalance)
-            model.addConstr(imbalance.expr >= min(0., mismatch), name=f"imbalance_floor_{j}")
-            model.addConstr(imbalance.expr <= max(0., mismatch), name=f"imbalance_ceiling_{j}")
-            absolute_imbalance += float(np.sign(mismatch)) * imbalance.expr
+            # Locked products can yield a constant imbalance. Keep their comparisons symbolic too.
+            residual = gp.LinExpr() + imbalance.expr
+            mismatch = float(mismatch)
+            model.addConstr(residual >= min(0., mismatch), name=f"imbalance_floor_{j}")
+            model.addConstr(residual <= max(0., mismatch), name=f"imbalance_ceiling_{j}")
+            absolute_imbalance += float(np.sign(mismatch)) * residual
             net -= duration * inputs.degradation.cost_eur_per_mwh_throughput * (charge.expr + discharge.expr)
             if inputs.import_fee_eur_per_mwh:
                 imported = _positive(model, -grid, f"import_{j}")

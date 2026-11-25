@@ -43,3 +43,13 @@ def test_capped_intrinsic_milp_matches_exhaustive_sweep(fraction):
         assert result.diagnostics["milp_outcome"] == "infeasible", result.diagnostics
         assert not result.diagnostics["imbalance_cap_met"]
         assert not np.any(result.plan.signed_lots)
+
+
+@pytest.mark.solver
+def test_capped_intrinsic_milp_accepts_locked_first_quarter():
+    case = inputs([.0, .0], [.02, .15], energy=.05, loss=0.)
+    result = solve_imbalance_capped_milp(case, [[], [(40., 5)]], [[], []], fee=.10,
+                                        fraction=.30, solver=SOLVER)
+    assert result.diagnostics["milp_outcome"] == "optimal", result.diagnostics
+    assert result.diagnostics["imbalance_cap_met"]
+    assert result.plan.signed_lots[0] == 0

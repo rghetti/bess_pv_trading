@@ -5,6 +5,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import date
 from multiprocessing import get_context
 from pathlib import Path
+import traceback
 
 import pandas as pd
 
@@ -100,6 +101,7 @@ def main():
                     except Exception as error:
                         failures.append(f"{jobs[job]} {error}")
                         print(failures[-1], flush=True)
+                        traceback.print_exception(error)
             except KeyboardInterrupt:
                 stop_workers(pool)
                 raise
