@@ -19,7 +19,7 @@ from run_xbid_quantile_backstop import WindowedMarket
 from bess_pv_trading.domain import SolverSettings
 from bess_pv_trading.optimization.xbid_intrinsic import (_inventory_cost, _objective, _orders,
                                                         solve_rolling_intrinsic, tracker_step)
-from bess_pv_trading.optimization.xbid_intrinsic_milp import solve_imbalance_capped_milp
+from bess_pv_trading.optimization.xbid_intrinsic_milp import resolve_intrinsic_bound, solve_imbalance_capped_milp
 from bess_pv_trading.optimization.xbid_tracker import TrackerResult, _replay_plan
 from bess_pv_trading.simulation.continuous import ContinuousReplay, _atomic_json, _configuration_fingerprint
 from bess_pv_trading.simulation.xbid_control import XbidControl
@@ -196,12 +196,18 @@ class MatchedDPControl(XbidControl):
                 solver = SolverSettings(**{**self.replay.config["solver"],
                     "time_limit_seconds": settings["milp_time_limit_seconds"]})
                 result = solve_imbalance_capped_milp(inputs, buys, sells, fee=fee, fraction=requirement, solver=solver)
-                # These DPs see the same frozen state and pool. Their actions never enter the ledger.
+                # Both DPs see the same frozen state and pool for the paired comparison and bound check.
+                references = []
                 for points in settings.get("paired_dp_grids", ()):
                     shadow = solve_imbalance_capped_dp(inputs, buys, sells, fee=fee, fraction=requirement,
                                                        energy_grid_points=points)
+                    if shadow.diagnostics["imbalance_cap_met"]:
+                        references.append(shadow)
                     for key in ("runtime_seconds", "imbalance_cap_met", "net_plan_value_eur", "multiplier_search_solves"):
                         decision[f"paired_dp_{points}_{key}"] = shadow.diagnostics[key]
+                reference = max(references, key=lambda r: r.diagnostics["net_plan_value_eur"], default=None)
+                result = resolve_intrinsic_bound(result, reference, lambda lots: solve_imbalance_capped_milp(
+                    inputs, buys, sells, fee=fee, fraction=requirement, solver=solver, warm_lots=lots, numeric_focus=2))
             else:
                 result = solve_imbalance_capped_dp(inputs, buys, sells, fee=fee, fraction=requirement,
                                                   energy_grid_points=energy_grid_points)

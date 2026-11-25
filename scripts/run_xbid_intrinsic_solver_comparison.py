@@ -37,6 +37,7 @@ def report(output, totals):
             timing.update({f"milp_{key}_cutoffs": int((decisions.milp_outcome == key).sum()) for key in
                            ("optimal", "infeasible", "time_limit", "invalid_incumbent")})
             timing["milp_incumbent_cutoffs"] = int(decisions.milp_has_valid_incumbent.eq(True).sum())
+            timing["milp_numerical_retry_cutoffs"] = int(decisions.get("milp_numerical_retry", pd.Series(dtype=bool)).eq(True).sum())
             snapshots.append(decisions.assign(farm=arm.farm))
             optimal = decisions.milp_outcome.eq("optimal") & decisions.milp_has_valid_incumbent.eq(True)
             for points in (11, 51):

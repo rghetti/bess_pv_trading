@@ -33,7 +33,7 @@ def _net_ladder_value(model, lots, levels, cash, fee, name):
     return value
 
 
-def solve_imbalance_capped_milp(inputs, buys, sells, *, fee, fraction, solver):
+def solve_imbalance_capped_milp(inputs, buys, sells, *, fee, fraction, solver, warm_lots=None, numeric_focus=0):
     """Maximize sweep value under the original tracker and the direct imbalance cap.
 
     Return the solver's feasible, independently replayed incumbent and its bound.
@@ -83,6 +83,7 @@ def solve_imbalance_capped_milp(inputs, buys, sells, *, fee, fraction, solver):
         model.Params.OutputFlag = int(solver.output_flag)
         model.Params.Threads = solver.threads
         model.Params.Seed = solver.seed
+        model.Params.NumericFocus = numeric_focus
         model.Params.TimeLimit = solver.time_limit_seconds
         model.Params.MIPGap = solver.mip_gap
         # The model must meet the replay's 1e-8 MWh cap check after lot rounding.
@@ -98,7 +99,9 @@ def solve_imbalance_capped_milp(inputs, buys, sells, *, fee, fraction, solver):
             if low != high:
                 variable = model.addVar(lb=low, ub=high, vtype=gp.GRB.INTEGER, name=f"lots_{j}")
                 lots = _Term(variable, low, high, 0.)
-                if reference <= cap + tolerance:
+                if warm_lots is not None:
+                    variable.Start = float(warm_lots[j])
+                elif reference <= cap + tolerance:
                     variable.Start = 0.
                 net += _net_ladder_value(model, variable, levels, cash, fee, f"value_{j}")
             lot_path.append(lots)
@@ -153,3 +156,39 @@ def solve_imbalance_capped_milp(inputs, buys, sells, *, fee, fraction, solver):
             return finish("invalid_incumbent", baseline, 0., False)
         diag["milp_relative_gap"] = float(model.MIPGap) if np.isfinite(model.MIPGap) else None
         return finish(outcome, plan, gross, True)
+
+
+def resolve_intrinsic_bound(result, feasible_reference, retry):
+    """Retry a MILP bound contradicted by a forward-verified reference trajectory."""
+    if feasible_reference is None:
+        return result
+    lower = feasible_reference.diagnostics["net_plan_value_eur"]
+
+    def contradicts_bound(candidate):
+        diag = candidate.diagnostics
+        upper = diag["milp_objective_bound_eur"]
+        return diag["milp_outcome"] == "infeasible" or (upper is not None and upper < lower - 1e-5)
+
+    if not contradicts_bound(result):
+        return result
+    checked = retry(feasible_reference.plan.signed_lots)
+    diag = checked.diagnostics.copy()
+    for key in ("runtime_seconds", "milp_optimizer_seconds", "milp_build_seconds", "milp_nodes"):
+        diag[key] += result.diagnostics[key]
+    diag.update(milp_numerical_retry=True, milp_first_outcome=result.diagnostics["milp_outcome"],
+                milp_first_objective_bound_eur=result.diagnostics["milp_objective_bound_eur"])
+    if contradicts_bound(checked):
+        diag.update(milp_objective_bound_eur=None, milp_relative_gap=None)
+    if not diag["milp_has_valid_incumbent"] or diag["net_plan_value_eur"] < lower - 1e-5:
+        # The feasible reference remains a valid action even if neither MILP call certifies it.
+        for key in ("net_plan_value_eur", "forecast_absolute_imbalance_mwh", "projected_xbid_cash_eur",
+                    "imbalance_cap_met", "forward_path_feasible", "within_no_order_imbalance_envelope"):
+            diag[key] = feasible_reference.diagnostics[key]
+        upper = diag["milp_objective_bound_eur"]
+        diag.update(milp_outcome="uncertified_reference", milp_has_valid_incumbent=False,
+                    milp_relative_gap=(upper - lower) / abs(lower) if upper is not None and lower != 0. else None)
+        return TrackerResult("rolling_intrinsic_milp_uncertified_reference", feasible_reference.plan, diag)
+    if diag["milp_objective_bound_eur"] is None and diag["milp_outcome"] == "optimal":
+        diag["milp_outcome"] = "uncertified_incumbent"
+        return TrackerResult("rolling_intrinsic_milp_uncertified_incumbent", checked.plan, diag)
+    return TrackerResult(checked.status, checked.plan, diag)

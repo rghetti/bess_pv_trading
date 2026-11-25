@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from bess_pv_trading.optimization.xbid_intrinsic import _objective, _orders
-from bess_pv_trading.optimization.xbid_intrinsic_milp import solve_imbalance_capped_milp
+from bess_pv_trading.optimization.xbid_intrinsic_milp import resolve_intrinsic_bound, solve_imbalance_capped_milp
 from bess_pv_trading.optimization.xbid_tracker import _replay_plan
 from test_xbid_tracker_solver import SOLVER, inputs
 
@@ -53,3 +53,19 @@ def test_capped_intrinsic_milp_accepts_locked_first_quarter():
     assert result.diagnostics["milp_outcome"] == "optimal", result.diagnostics
     assert result.diagnostics["imbalance_cap_met"]
     assert result.plan.signed_lots[0] == 0
+
+
+@pytest.mark.solver
+def test_capped_intrinsic_milp_retries_a_bound_below_a_replayed_plan():
+    case = inputs([0.], [.15], energy=.05, loss=0.)
+    buys, sells = [[(40., 5)]], [[]]
+    settings = dict(fee=.10, fraction=.30, solver=SOLVER)
+    valid = solve_imbalance_capped_milp(case, buys, sells, **settings)
+    wrong_bound = valid.diagnostics["net_plan_value_eur"] - 1.
+    wrong = replace(valid, diagnostics={**valid.diagnostics, "milp_objective_bound_eur": wrong_bound})
+    repaired = resolve_intrinsic_bound(wrong, valid, lambda lots: solve_imbalance_capped_milp(
+        case, buys, sells, **settings, warm_lots=lots, numeric_focus=2))
+    assert repaired.diagnostics["milp_numerical_retry"]
+    assert repaired.diagnostics["milp_first_objective_bound_eur"] == wrong_bound
+    assert repaired.diagnostics["milp_outcome"] == "optimal"
+    assert repaired.diagnostics["milp_objective_bound_eur"] == pytest.approx(valid.diagnostics["net_plan_value_eur"])
