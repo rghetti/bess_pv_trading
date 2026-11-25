@@ -221,7 +221,7 @@ class MatchedDPReplay(ContinuousReplay):
 
 
 def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prepared=None,
-               echo_progress=False, label=None):
+               echo_progress=False, label=None, strategy="integrated", log_directory=None):
     config = deepcopy(base_config)
     auction_only = policy == "auction_only"
     weight = None if auction_only else WEIGHTS[policy]
@@ -250,16 +250,18 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prep
     destination = output / f"farm_{farm}" / "runs" / label
     manifest = destination / "json/manifest.json"
     if manifest.exists() and (record := json.loads(manifest.read_text()))["status"] == "complete":
-        if (record["config_fingerprint"] != _configuration_fingerprint(config)
+        if (record["strategy"] != strategy
+                or record["config_fingerprint"] != _configuration_fingerprint(config)
                 or record["input_fingerprint"] != receipt["input_fingerprint"]):
             raise ValueError(f"Saved {policy} replay uses different inputs")
     else:
-        with (output / f"{label}.log").open("a", buffering=1) as log:
+        with ((log_directory or output) / f"{label}.log").open("a", buffering=1) as log:
             def progress(message):
                 print(message, file=log, flush=True)
                 if echo_progress:
-                    print(message, flush=True)
-            MatchedDPReplay(config, prepared, "integrated", destination, resume=destination.exists(), progress=progress).run()
+                    prefix = f"Farm {farm} | {label} | " if log_directory is not None else ""
+                    print(prefix + message, flush=True)
+            MatchedDPReplay(config, prepared, strategy, destination, resume=destination.exists(), progress=progress).run()
     summary, daily = audit_arm(destination, skipped_auctions=receipt["skipped_auctions"])
     if list(daily.index) != receipt["days"]:
         raise ValueError(f"{policy} audited dates differ from the preflight")
