@@ -16,8 +16,10 @@ import pandas as pd
 from run_da_ida1_xbid_2026 import (ROOT, audit_arm, audit_proxy_fills, batch_lock, check_coverage,
                                   file_sha256, initialize_worker, prepare, read_config)
 from run_xbid_quantile_backstop import WindowedMarket
+from bess_pv_trading.domain import SolverSettings
 from bess_pv_trading.optimization.xbid_intrinsic import (_inventory_cost, _objective, _orders,
                                                         solve_rolling_intrinsic, tracker_step)
+from bess_pv_trading.optimization.xbid_intrinsic_milp import solve_imbalance_capped_milp
 from bess_pv_trading.optimization.xbid_tracker import TrackerResult, _replay_plan
 from bess_pv_trading.simulation.continuous import ContinuousReplay, _atomic_json, _configuration_fingerprint
 from bess_pv_trading.simulation.xbid_control import XbidControl
@@ -35,7 +37,7 @@ def set_terminal_penalty(config, penalty):
     return config["realtime_mpc"]["terminal_inventory_penalty_eur_per_mwh"]
 
 
-def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight):
+def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight, energy_grid_points=51):
     """Apply a reward for reducing forecast imbalance below the no-trade path."""
     if not np.isfinite(weight) or weight < 0:
         raise ValueError("Imbalance weight must be finite and nonnegative")
@@ -43,7 +45,8 @@ def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight):
     no_order = _replay_plan(inputs, np.zeros(count, dtype=int))
     baseline_imbalance = np.abs(no_order.imbalance_mwh).sum()
     if weight == 0 or baseline_imbalance <= 1e-8:
-        result = solve_rolling_intrinsic(inputs, buy_ladders, sell_ladders, fee_eur_per_mwh=fee)
+        result = solve_rolling_intrinsic(inputs, buy_ladders, sell_ladders, fee_eur_per_mwh=fee,
+                                         energy_grid_points=energy_grid_points)
         return TrackerResult(result.status, result.plan, {**result.diagnostics,
             "no_order_absolute_imbalance_mwh": float(baseline_imbalance),
             "forecast_absolute_imbalance_mwh": float(np.abs(result.plan.imbalance_mwh).sum())})
@@ -52,7 +55,7 @@ def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight):
     # Share the same lot prices, tracker, SOC knots and no-order fallback as the profit DP.
     options = [_orders(inputs, j, buy_ladders[j], sell_ladders[j]) for j in range(count)]
     battery = inputs.plant.battery
-    grid = np.linspace(battery.energy_min_mwh, battery.maximum_energy, 51)
+    grid = np.linspace(battery.energy_min_mwh, battery.maximum_energy, energy_grid_points)
     knots = [np.unique(np.r_[grid, e]) for e in no_order.energy_mwh]
     future = [None] * (count + 1)
     future[-1] = -_inventory_cost(inputs, count, knots[-1])
@@ -104,13 +107,13 @@ def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight):
         "forward_path_feasible": bool(valid), "within_no_order_imbalance_envelope": bool(backed)})
 
 
-def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction):
+def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction, energy_grid_points=51):
     """Search multiplier solutions and execute only a forward-verified cap-feasible plan."""
     started = perf_counter()
     if not 0 < fraction < 1:
         raise ValueError("Required imbalance reduction must be between zero and one")
     tolerance = 1e-8
-    intrinsic = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=0.)
+    intrinsic = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=0., energy_grid_points=energy_grid_points)
     reference = intrinsic.diagnostics["no_order_absolute_imbalance_mwh"]
     cap = (1 - fraction) * reference
 
@@ -126,7 +129,8 @@ def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction):
         # Locate a qualifying reduction, then refine near the profit/reduction trade-off.
         lower = 0.
         for upper in (500., 1_000_000.):
-            candidate = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=upper)
+            candidate = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=upper,
+                                          energy_grid_points=energy_grid_points)
             calls += 1
             if meets_cap(candidate):
                 chosen, multiplier = candidate, upper
@@ -135,7 +139,8 @@ def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction):
         if chosen is not None:
             for _ in range(5):
                 trial = np.sqrt(lower * upper) if lower else upper / 2
-                candidate = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=trial)
+                candidate = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=trial,
+                                              energy_grid_points=energy_grid_points)
                 calls += 1
                 if meets_cap(candidate):
                     upper = trial
@@ -157,13 +162,15 @@ def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction):
         "runtime_seconds": perf_counter() - started, "net_plan_value_eur": float(profit(chosen)),
         "required_reduction_fraction": fraction, "imbalance_cap_mwh": cap,
         "imbalance_cap_met": meets_cap(chosen), "multiplier_search_eur_per_mwh": multiplier,
-        "multiplier_search_solves": calls, "planning_xbid_fee_eur_per_mwh": fee})
+        "multiplier_search_solves": calls, "planning_xbid_fee_eur_per_mwh": fee,
+        "energy_grid_points": energy_grid_points})
 
 
 class MatchedDPControl(XbidControl):
     """Run the DP through the fixed-window hook used by the existing two-hour policies."""
 
     def _correct_reservation(self, cutoff, inputs, open_set, committed, provisional, forecasts, decision):
+        ladder_started = perf_counter()
         grid = inputs.grid
         buys, sells = [], []
         for product, start, duration, position in zip(grid.interval_ids, grid.starts, grid.delta_hours, committed):
@@ -172,17 +179,35 @@ class MatchedDPControl(XbidControl):
                         if start in open_set else ())
             sells.append(self.pool.price_ladder(cutoff, start, "sell", max_lots=self._lot_capacity(hi))
                          if start in open_set else ())
+        ladder_seconds = perf_counter() - ladder_started
         month = self.replay.fees.month(cutoff)
         volume = self.replay.fees.starting_volume(self.replay.market.transaction_fee_state, month)
         fee = self.replay.fees.increment(month, volume, LOT_MWH) / LOT_MWH
         settings = self.replay.config["imbalance_dp_pilot"]
         weight = settings["weight"]
         requirement = settings.get("required_reduction_fraction")
+        energy_grid_points = settings.get("energy_grid_points", 51)
         if requirement is None:
-            result = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=weight)
+            result = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=weight,
+                                       energy_grid_points=energy_grid_points)
         else:
-            result = solve_imbalance_capped_dp(inputs, buys, sells,
-                fee=fee + settings["xbid_surcharge_eur_per_mwh"], fraction=requirement)
+            fee += settings["xbid_surcharge_eur_per_mwh"]
+            if settings.get("solver") == "milp":
+                solver = SolverSettings(**{**self.replay.config["solver"],
+                    "time_limit_seconds": settings["milp_time_limit_seconds"]})
+                result = solve_imbalance_capped_milp(inputs, buys, sells, fee=fee, fraction=requirement, solver=solver)
+                # These DPs see the same frozen state and pool. Their actions never enter the ledger.
+                for points in settings.get("paired_dp_grids", ()):
+                    shadow = solve_imbalance_capped_dp(inputs, buys, sells, fee=fee, fraction=requirement,
+                                                       energy_grid_points=points)
+                    for key in ("runtime_seconds", "imbalance_cap_met", "net_plan_value_eur", "multiplier_search_solves"):
+                        decision[f"paired_dp_{points}_{key}"] = shadow.diagnostics[key]
+            else:
+                result = solve_imbalance_capped_dp(inputs, buys, sells, fee=fee, fraction=requirement,
+                                                  energy_grid_points=energy_grid_points)
+        if settings.get("profile_solver"):
+            decision.update(price_ladder_seconds=ladder_seconds,
+                            ladder_and_solver_seconds=ladder_seconds + result.diagnostics["runtime_seconds"])
         plan = result.plan
         decision.update(status=result.status, has_plan=True, imbalance_weight_eur_per_mwh=weight,
                         horizon_start_utc=grid.starts[0].isoformat(), horizon_end_utc=grid.ends[-1].isoformat(),

@@ -83,29 +83,27 @@ def _objective(inputs, plan, gross_cash, fee):
             - plan.wear_cost_eur - plan.terminal_cost_eur)
 
 
-def solve_rolling_intrinsic(inputs, buy_ladders, sell_ladders, *, fee_eur_per_mwh=0.0, energy_grid_points=51):
-    """Solve the visible position rebalancing problem and check the forecast trajectory at its true initial SOC.
-
-    Existing commitments can already entail forecast shortfalls or surpluses.
-    Cap each direction in each quarter at its no-order projected mismatch. Thus
-    every position change has physical backing. The optimizer values only the
-    currently visible execution cash, wear, import/trade fees and the shared
-    battery inventory boundary. Imbalance settlement is left to realized replay.
-    """
-    started = perf_counter()
+def _validate_intrinsic_inputs(inputs, buy_ladders, sell_ladders, fee_eur_per_mwh):
+    """Check assumptions shared by both intrinsic solvers."""
     count = len(inputs.grid.interval_ids)
     if len(buy_ladders) != count or len(sell_ladders) != count or len(inputs.weights) != 1:
         raise ValueError("Rolling intrinsic requires one deterministic PV path and ladders for every physical quarter")
     if not np.isfinite(fee_eur_per_mwh) or fee_eur_per_mwh < 0:
         raise ValueError("Expected a nonnegative finite marginal trading fee")
-    if not isinstance(energy_grid_points, (int, np.integer)) or energy_grid_points < 2:
-        raise ValueError("Rolling intrinsic requires at least two SOC grid points")
     if (inputs.degradation.mode != "constant_throughput" or inputs.plant.battery.daily_cycle_limit_efc is not None
             or inputs.settings.terminal_inventory_mode not in {"none", "soft_target"}
             or inputs.hard_terminal_target_mwh is not None or inputs.hard_terminal_minimum_mwh is not None
             or inputs.hard_terminal_target_soc_percent is not None or inputs.hard_terminal_minimum_soc_percent is not None):
         raise ValueError("Rolling intrinsic supports the throughput-wear adviser with no hard terminal or cycle constraint")
 
+
+def solve_rolling_intrinsic(inputs, buy_ladders, sell_ladders, *, fee_eur_per_mwh=0.0, energy_grid_points=51):
+    """Maximize visible net trading value with the no-order forecast imbalance envelope."""
+    started = perf_counter()
+    _validate_intrinsic_inputs(inputs, buy_ladders, sell_ladders, fee_eur_per_mwh)
+    if not isinstance(energy_grid_points, (int, np.integer)) or energy_grid_points < 2:
+        raise ValueError("Rolling intrinsic requires at least two SOC grid points")
+    count = len(inputs.grid.interval_ids)
     orders = [_orders(inputs, t, buy_ladders[t], sell_ladders[t]) for t in range(count)]
     no_order = _replay_plan(inputs, np.zeros(count, dtype=int))
     baseline_value = _objective(inputs, no_order, 0., fee_eur_per_mwh)

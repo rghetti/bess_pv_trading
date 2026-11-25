@@ -92,9 +92,9 @@ def prepare_farm(source, output, farm, days, code):
     return receipt
 
 
-def run_arm(data, output, farm, arm, receipt, code, threads):
+def run_arm(data, output, farm, arm, receipt, code, threads, *, auction_arm=None, xbid_settings=None):
     """Run one chronological trajectory and reconcile its individual ledgers."""
-    gates, bid_policy, strategy = ARMS[arm]
+    gates, bid_policy, strategy = ARMS[auction_arm or arm]
     days = receipt["days"]
     config = study_config(data, farm)
     config["continuous_optimization"].update(start_date=days[0], end_date=days[-1], context_end_date=days[-1])
@@ -105,6 +105,7 @@ def run_arm(data, output, farm, arm, receipt, code, threads):
                           terminal_soc_policy="midnight_in_trading_window")
     config["realtime_mpc"]["terminal_inventory_penalty_eur_per_mwh"] = 150.
     config["imbalance_dp_pilot"].update(required_reduction_fraction=.30, benchmark_code_sha256=code)
+    config["imbalance_dp_pilot"].update(xbid_settings or {})
     # Logs live alongside their respective farm trajectories.
     farm_root = output / f"farm_{farm}"
     farm_root.mkdir(exist_ok=True)
