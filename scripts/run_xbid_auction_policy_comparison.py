@@ -28,11 +28,14 @@ ARMS = {
     "da_only": (["DA"], "point", "current_auction_only"),
     "sequential_quantity": (GATES, "point", "current_auction_only"),
 }
+DEFAULT_ARMS = tuple(ARMS)
+ARMS["stepped_da_ida1"] = (["DA", "IDA1"], "stepped", "integrated")
 LABELS = {
     "stepped": "Four auctions with DA and IDA1 steps",
     "scenario_quantity": "Four auctions with scenario-matched quantities",
     "da_only": "DA only with quantity bids",
     "sequential_quantity": "Four sequential auctions with quantity bids",
+    "stepped_da_ida1": "Stepped DA and IDA1 with XBID",
 }
 
 
@@ -136,14 +139,17 @@ def report(output, rows):
         ("scenario_quantity", "sequential_quantity", "Scenario-based auction planning vs sequential point forecasts"),
         ("sequential_quantity", "da_only", "Value of adding intraday auctions to the sequential quantity policy"),
         ("stepped", "sequential_quantity", "Stepped policy vs sequential quantities"),
+        ("stepped_da_ida1", "stepped", "Stepped DA and IDA1 vs four auctions"),
     ]
     changes = []
     for farm, group in result.groupby("farm"):
         profits = group.set_index("policy")[net]
         for policy, baseline, explanation in pairs:
+            if policy not in profits or baseline not in profits:
+                continue
             changes.append({"farm": farm, "comparison": explanation, "net_change_eur": profits[policy] - profits[baseline],
                             "baseline_net_eur": profits[baseline]})
-    comparison = pd.DataFrame(changes)
+    comparison = pd.DataFrame(changes, columns=("farm", "comparison", "net_change_eur", "baseline_net_eur"))
     result.to_csv(output / "audited_totals.csv", index=False)
     comparison.to_csv(output / "paired_profit.csv", index=False)
     lines = ["# Auction bidding policies with a shared XBID trader", "",
@@ -155,7 +161,8 @@ def report(output, rows):
                      f"{row.auction_eur:,.2f} | {row.XBID_eur:,.2f} | {row.imbalance_eur:,.2f} | "
                      f"{row.market_fees_eur:,.2f} | {row.xbid_surcharge_eur:,.2f} | {row.wear_eur:,.2f} | "
                      f"{row.imbalance_pct_pv:.2f}% | {row.curtailment_pct_pv:.2f}% |")
-    lines += ["", "| Farm | Comparison | Net change € |", "|---|---|---:|"]
+    if not comparison.empty:
+        lines += ["", "| Farm | Comparison | Net change € |", "|---|---|---:|"]
     for row in comparison.itertuples(index=False):
         lines.append(f"| {row.farm} | {row.comparison} | {row.net_change_eur:+,.2f} |")
     (output / "summary.md").write_text("\n".join(lines) + "\n")
@@ -186,9 +193,15 @@ def main():
     parser.add_argument("--end", type=date.fromisoformat, required=True)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--solver-threads", type=int, default=1)
+    parser.add_argument("--arm", action="append", choices=ARMS, help="Run only the named arm; can be repeated")
+    parser.add_argument("--hourly-database", type=Path, help="Opt in to an hourly award catalog from import_xbid_hourly_awards.py")
     args = parser.parse_args()
-    if args.end < args.start or not 1 <= args.workers <= len(FARMS) * len(ARMS) or args.solver_threads < 1:
+    arms = tuple(dict.fromkeys(args.arm)) if args.arm is not None else DEFAULT_ARMS
+    if args.end < args.start or not 1 <= args.workers <= 8 or args.solver_threads < 1:
         parser.error("Supply an ordered period, up to eight workers and a positive solver thread count")
+    if args.hourly_database is not None and not args.hourly_database.is_file():
+        parser.error("Supply an existing hourly award catalog")
+    xbid_settings = {"hourly_database": str(args.hourly_database.resolve())} if args.hourly_database is not None else {}
     output = args.output.resolve()
     days = pd.date_range(args.start, args.end).strftime("%Y-%m-%d").tolist()
     code = _fingerprint([source_sha256(), file_sha256(Path(__file__)),
@@ -198,11 +211,11 @@ def main():
         receipts = {farm: prepare_farm(args.annual_inputs.resolve(), output, farm, days, code) for farm in FARMS}
         if len({receipt["price_sha256"] for receipt in receipts.values()}) != 1:
             raise ValueError("The farms do not share identical Chronos price paths")
-        jobs = [(farm, arm) for farm in FARMS for arm in ARMS]
-        with ProcessPoolExecutor(max_workers=args.workers, mp_context=get_context("spawn"),
+        jobs = [(farm, arm) for farm in FARMS for arm in arms]
+        with ProcessPoolExecutor(max_workers=min(len(jobs), args.workers), mp_context=get_context("spawn"),
                                  initializer=initialize_worker) as pool:
             pending = {pool.submit(run_arm, args.data_root.resolve(), output, farm, arm, receipts[farm], code,
-                                   args.solver_threads): (farm, arm) for farm, arm in jobs}
+                                   args.solver_threads, xbid_settings=xbid_settings): (farm, arm) for farm, arm in jobs}
             rows, failures = [], []
             try:
                 for future in as_completed(pending):

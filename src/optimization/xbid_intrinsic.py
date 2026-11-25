@@ -55,12 +55,8 @@ def _depth_cash(ladder, limit, side):
     return np.cumsum(np.concatenate(blocks)) if blocks else np.empty(0)
 
 
-def _orders(inputs, t, buys, sells):
-    """Express every feasible signed order as an incremental cash amount against the current stack."""
-    base = inputs.committed_mwh[t]
-    h = 0.25
-    buy_room = max(0, int(np.floor((base + h * inputs.plant.poi_import_mw) / LOT_MWH + 1e-9)))
-    sell_room = max(0, int(np.floor((h * inputs.plant.poi_export_mw - base) / LOT_MWH + 1e-9)))
+def _sweep_orders(buys, sells, buy_room, sell_room):
+    """Price each signed lot choice, putting the smallest volume first for ties."""
     buy_costs = _depth_cash(buys, buy_room, "buy")
     sell_revenues = _depth_cash(sells, sell_room, "sell")
     lots = np.arange(-len(buy_costs), len(sell_revenues) + 1)
@@ -68,6 +64,15 @@ def _orders(inputs, t, buys, sells):
     # On exact ties choose the action that consumes the fewest lots.
     order = np.argsort(np.abs(lots), kind="stable")
     return lots[order], cash[order]
+
+
+def _orders(inputs, t, buys, sells):
+    """Express each quarter-hour order as incremental cash against the current stack."""
+    base = inputs.committed_mwh[t]
+    h = 0.25
+    buy_room = max(0, int(np.floor((base + h * inputs.plant.poi_import_mw) / LOT_MWH + 1e-9)))
+    sell_room = max(0, int(np.floor((h * inputs.plant.poi_export_mw - base) / LOT_MWH + 1e-9)))
+    return _sweep_orders(buys, sells, buy_room, sell_room)
 
 
 def _inventory_cost(inputs, boundary, energy):

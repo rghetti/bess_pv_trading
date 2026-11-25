@@ -19,13 +19,20 @@ from run_xbid_quantile_backstop import WindowedMarket
 from bess_pv_trading.domain import SolverSettings
 from bess_pv_trading.optimization.xbid_intrinsic import (_inventory_cost, _objective, _orders,
                                                         solve_rolling_intrinsic, tracker_step)
+from bess_pv_trading.optimization.xbid_intrinsic_hourly import solve_mixed_product_intrinsic
 from bess_pv_trading.optimization.xbid_intrinsic_milp import resolve_intrinsic_bound, solve_imbalance_capped_milp
 from bess_pv_trading.optimization.xbid_tracker import TrackerResult, _replay_plan
 from bess_pv_trading.simulation.continuous import ContinuousReplay, _atomic_json, _configuration_fingerprint
 from bess_pv_trading.simulation.xbid_control import XbidControl
-from bess_pv_trading.simulation.xbid_market import LOT_MWH
+from bess_pv_trading.simulation.xbid_market import LOT_MWH, QUARTERS_PER_HOUR, market_phase
 
 WEIGHTS = {"k25": None, "profit_dp": 0., "imbalance_dp_100": 100., "imbalance_dp_500": 500.}
+
+
+class HourlyWindowedMarket(WindowedMarket):
+    """Keep native hourly depth separate, expressing 0.1 MW lots in per-quarter MWh."""
+
+    product_pattern = r"[0-9]{8}-H[0-9]{2}-NORD"
 
 
 def set_terminal_penalty(config, penalty):
@@ -37,10 +44,14 @@ def set_terminal_penalty(config, penalty):
     return config["realtime_mpc"]["terminal_inventory_penalty_eur_per_mwh"]
 
 
-def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight, energy_grid_points=51):
+def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight, energy_grid_points=51,
+                      hour_ladders=None, lot_bounds=None):
     """Apply a reward for reducing forecast imbalance below the no-trade path."""
     if not np.isfinite(weight) or weight < 0:
         raise ValueError("Imbalance weight must be finite and nonnegative")
+    if hour_ladders:
+        return solve_mixed_product_intrinsic(inputs, buy_ladders, sell_ladders, hour_ladders, lot_bounds,
+                                             fee=fee, weight=weight, energy_grid_points=energy_grid_points)
     count = len(inputs.grid.interval_ids)
     no_order = _replay_plan(inputs, np.zeros(count, dtype=int))
     baseline_imbalance = np.abs(no_order.imbalance_mwh).sum()
@@ -107,13 +118,19 @@ def solve_weighted_dp(inputs, buy_ladders, sell_ladders, *, fee, weight, energy_
         "forward_path_feasible": bool(valid), "within_no_order_imbalance_envelope": bool(backed)})
 
 
-def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction, energy_grid_points=51):
+def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction, energy_grid_points=51,
+                              hour_ladders=None, lot_bounds=None):
     """Search multiplier solutions and execute only a forward-verified cap-feasible plan."""
     started = perf_counter()
     if not 0 < fraction < 1:
         raise ValueError("Required imbalance reduction must be between zero and one")
     tolerance = 1e-8
-    intrinsic = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=0., energy_grid_points=energy_grid_points)
+
+    def solve(weight):
+        return solve_weighted_dp(inputs, buys, sells, fee=fee, weight=weight, energy_grid_points=energy_grid_points,
+                                 hour_ladders=hour_ladders, lot_bounds=lot_bounds)
+
+    intrinsic = solve(0.)
     reference = intrinsic.diagnostics["no_order_absolute_imbalance_mwh"]
     cap = (1 - fraction) * reference
 
@@ -125,12 +142,11 @@ def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction, energy_grid
 
     calls, multiplier = 1, 0.
     chosen = intrinsic if meets_cap(intrinsic) else None
-    if chosen is None and any(buys + sells):
+    if chosen is None and (hour_ladders or any(buys + sells)):
         # Locate a qualifying reduction, then refine near the profit/reduction trade-off.
         lower = 0.
         for upper in (500., 1_000_000.):
-            candidate = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=upper,
-                                          energy_grid_points=energy_grid_points)
+            candidate = solve(upper)
             calls += 1
             if meets_cap(candidate):
                 chosen, multiplier = candidate, upper
@@ -139,8 +155,7 @@ def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction, energy_grid
         if chosen is not None:
             for _ in range(5):
                 trial = np.sqrt(lower * upper) if lower else upper / 2
-                candidate = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=trial,
-                                              energy_grid_points=energy_grid_points)
+                candidate = solve(trial)
                 calls += 1
                 if meets_cap(candidate):
                     upper = trial
@@ -167,18 +182,83 @@ def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction, energy_grid
 
 
 class MatchedDPControl(XbidControl):
-    """Run the DP through the fixed-window hook used by the existing two-hour policies."""
+    """Price and book the DP's separate market orders against one frozen snapshot."""
+
+    def __init__(self, replay):
+        super().__init__(replay)
+        hourly = replay.prepared.get("xbid_hourly_market")
+        self.hourly_pool = None
+        if hourly is not None:
+            self.hourly_pool = hourly.fork(liquidity_fraction=self.pool.provenance["liquidity_fraction"])
+            self.hourly_pool.configure_execution(price_priority=self.pool.price_priority,
+                                                 linear_depth_decay=self.pool.linear_depth_decay)
+
+    def checkpoint(self):
+        saved = super().checkpoint()
+        if self.hourly_pool is not None:
+            saved["hourly_pool"] = self.hourly_pool.checkpoint()
+        return saved
+
+    def restore(self, saved):
+        super().restore(saved)
+        if self.hourly_pool is not None:
+            self.hourly_pool.restore(saved["hourly_pool"])
+
+    def save(self, destination):
+        super().save(destination)
+        if self.hourly_pool is not None:
+            hourly = {**self.hourly_pool.provenance, "lot_mwh": QUARTERS_PER_HOUR * LOT_MWH,
+                      "quarter_allocation_lot_mwh": LOT_MWH}
+            _atomic_json(destination / "json/xbid_market.json", {**self.pool.provenance, "hourly": hourly})
+
+    def _hour_ladders(self, cutoff, starts, open_set, lower, upper):
+        """Read each eligible native hour once, with headroom across all constituent quarters."""
+        ladders = {}
+        if self.hourly_pool is None:
+            return ladders
+        for j, start in enumerate(starts):
+            stop = j + QUARTERS_PER_HOUR
+            if (start.minute or stop > len(starts) or not all(quarter in open_set for quarter in starts[j:stop])
+                    or market_phase(cutoff, start) is None):
+                continue
+            buy = self.hourly_pool.price_ladder(cutoff, start, "buy", max_lots=-max(lower[j:stop]))
+            sell = self.hourly_pool.price_ladder(cutoff, start, "sell", max_lots=min(upper[j:stop]))
+            if buy or sell:
+                ladders[j] = buy, sell
+        return ladders
+
+    def _book_hourly_orders(self, cutoff, grid, orders):
+        """Match a native hourly order once and allocate each fill across its four quarters."""
+        if orders is None:
+            return
+        for j in np.flatnonzero(orders):
+            hour = grid.starts[j]
+            per_quarter_mwh = int(orders[j]) * LOT_MWH
+            fills = self.hourly_pool.match(cutoff, hour, per_quarter_mwh)
+            if abs(sum(fill["signed_mwh"] for fill in fills) - per_quarter_mwh) > 1e-8:
+                raise ValueError("Hourly fills differ from the unchanged DP liquidity snapshot")
+            # The ledger is quarter-hourly and cash settles exactly once over the four allocations.
+            for fill in fills:
+                native_row = fill["row_id"]
+                for offset in range(QUARTERS_PER_HOUR):
+                    allocation = {**fill, "row_id": f"hourly:{native_row}:{offset}",
+                                  "liquidity_group_id": f"hourly:{fill['liquidity_group_id']}",
+                                  "native_hourly_row_id": native_row}
+                    self._book(cutoff, grid.starts[j + offset], grid.interval_ids[j + offset], allocation)
 
     def _correct_reservation(self, cutoff, inputs, open_set, committed, provisional, forecasts, decision):
         ladder_started = perf_counter()
         grid = inputs.grid
-        buys, sells = [], []
+        buys, sells, lower, upper = [], [], [], []
         for product, start, duration, position in zip(grid.interval_ids, grid.starts, grid.delta_hours, committed):
             lo, hi = self._order_bounds(product, duration, position)
-            buys.append(self.pool.price_ladder(cutoff, start, "buy", max_lots=self._lot_capacity(-lo))
+            lower.append(-self._lot_capacity(-lo))
+            upper.append(self._lot_capacity(hi))
+            buys.append(self.pool.price_ladder(cutoff, start, "buy", max_lots=-lower[-1])
                         if start in open_set else ())
-            sells.append(self.pool.price_ladder(cutoff, start, "sell", max_lots=self._lot_capacity(hi))
+            sells.append(self.pool.price_ladder(cutoff, start, "sell", max_lots=upper[-1])
                          if start in open_set else ())
+        hourly = self._hour_ladders(cutoff, grid.starts, open_set, lower, upper)
         ladder_seconds = perf_counter() - ladder_started
         month = self.replay.fees.month(cutoff)
         volume = self.replay.fees.starting_volume(self.replay.market.transaction_fee_state, month)
@@ -189,7 +269,7 @@ class MatchedDPControl(XbidControl):
         energy_grid_points = settings.get("energy_grid_points", 51)
         if requirement is None:
             result = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=weight,
-                                       energy_grid_points=energy_grid_points)
+                                       energy_grid_points=energy_grid_points, hour_ladders=hourly, lot_bounds=(lower, upper))
         else:
             fee += settings["xbid_surcharge_eur_per_mwh"]
             if settings.get("solver") == "milp":
@@ -210,7 +290,7 @@ class MatchedDPControl(XbidControl):
                     inputs, buys, sells, fee=fee, fraction=requirement, solver=solver, warm_lots=lots, numeric_focus=2))
             else:
                 result = solve_imbalance_capped_dp(inputs, buys, sells, fee=fee, fraction=requirement,
-                                                  energy_grid_points=energy_grid_points)
+                    energy_grid_points=energy_grid_points, hour_ladders=hourly, lot_bounds=(lower, upper))
         if settings.get("profile_solver"):
             decision.update(price_ladder_seconds=ladder_seconds,
                             ladder_and_solver_seconds=ladder_seconds + result.diagnostics["runtime_seconds"])
@@ -219,10 +299,16 @@ class MatchedDPControl(XbidControl):
                         horizon_start_utc=grid.starts[0].isoformat(), horizon_end_utc=grid.ends[-1].isoformat(),
                         projected_energy_mwh=inputs.state.energy_mwh,
                         soft_target_cost_eur=plan.terminal_cost_eur, **result.diagnostics)
+        if self.hourly_pool is not None:
+            hours = plan.hourly_signed_lots
+            decision.update(hourly_products_with_depth=len(hourly), hourly_products_traded=int(np.count_nonzero(hours))
+                            if hours is not None else 0)
+            self._book_hourly_orders(cutoff, grid, hours)
+        quarter_orders = plan.signed_lots if plan.quarter_hour_signed_lots is None else plan.quarter_hour_signed_lots
         for j, (product, start, duration) in enumerate(zip(grid.interval_ids, grid.starts, grid.delta_hours)):
             if start not in open_set or not (buys[j] or sells[j]):
                 continue
-            request = int(plan.signed_lots[j]) * LOT_MWH
+            request = int(quarter_orders[j]) * LOT_MWH
             matched = self.pool.match(cutoff, start, request) if request else ()
             for fill in matched:
                 self._book(cutoff, start, product, fill)
@@ -241,6 +327,8 @@ class MatchedDPReplay(ContinuousReplay):
     def _install_controller(self):
         if self.config["imbalance_dp_pilot"]["weight"] is not None and not isinstance(self.xbid, MatchedDPControl):
             self.xbid = MatchedDPControl(self)
+            if self.xbid.hourly_pool is not None:
+                self.identity["xbid_hourly_fingerprint"] = self.xbid.hourly_pool.fingerprint
 
     def _restore(self, checkpoint):
         self._install_controller()
@@ -276,6 +364,14 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prep
             Path(config["_project_root"]) / config["xbid"]["database"],
             prepared["days"][0], prepared["days"][-1], config["xbid"]["seed"])
         prepared["xbid_market"].lookback_minutes = lookback
+    hourly_database = config["imbalance_dp_pilot"].get("hourly_database")
+    if hourly_database is not None and weight is not None:
+        if config["imbalance_dp_pilot"].get("solver") == "milp":
+            raise ValueError("Native hourly contracts are supported by the mixed-product DP")
+        hourly = HourlyWindowedMarket.from_database(Path(config["_project_root"]) / hourly_database,
+            prepared["days"][0], prepared["days"][-1], config["xbid"]["seed"])
+        hourly.lookback_minutes = lookback
+        prepared["xbid_hourly_market"] = hourly
     farm = config["plant"]["farm_id"]
     label = label or policy
     destination = output / f"farm_{farm}" / "runs" / label
@@ -285,6 +381,10 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prep
                 or record["config_fingerprint"] != _configuration_fingerprint(config)
                 or record["input_fingerprint"] != receipt["input_fingerprint"]):
             raise ValueError(f"Saved {policy} replay uses different inputs")
+        if hourly_database is not None and weight is not None:
+            saved_market = json.loads((destination / "json/xbid_market.json").read_text())
+            if saved_market["hourly"]["records_sha256"] != hourly.provenance["records_sha256"]:
+                raise ValueError("Saved replay uses a different hourly liquidity catalog")
     else:
         with ((log_directory or output) / f"{label}.log").open("a", buffering=1) as log:
             def progress(message):
@@ -307,6 +407,12 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prep
     provenance = json.loads((destination / "json/xbid_market.json").read_text())
     if provenance["lookback_minutes"] != lookback:
         raise ValueError(f"{policy} used a different liquidity lookback")
+    if "hourly" in provenance:
+        if provenance["hourly"]["lookback_minutes"] != lookback:
+            raise ValueError(f"{policy} used a different hourly liquidity lookback")
+        native_hourly = fills.get("native_hourly_row_id", pd.Series(index=fills.index, dtype=object)).notna()
+        summary.update(XBID_hourly_gross_mwh=float(fills.loc[native_hourly, "signed_mwh"].abs().sum()),
+                       XBID_hourly_eur=float(fills.loc[native_hourly, "cashflow_eur"].sum()))
     if not fills.empty:
         cutoff = pd.to_datetime(fills.cutoff_utc, utc=True, format="mixed")
         delivery = pd.to_datetime(fills.delivery_start_utc, utc=True, format="mixed")

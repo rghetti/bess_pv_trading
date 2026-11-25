@@ -17,6 +17,7 @@ import pandas as pd
 
 ROME = ZoneInfo("Europe/Rome")
 LOT_MWH = 0.025  # 0.1 MW for a quarter hour
+QUARTERS_PER_HOUR = 4
 HOUR = pd.Timedelta(hours=1)
 PROXY_VERSION = "nord-pt15-accepted-legs-hour-v1"
 
@@ -73,6 +74,8 @@ def _digest(values):
 class XbidMarket:
     """Replay-only proxy. Executions consume each sampled award leg at most once."""
 
+    product_pattern = r"[0-9]{8}-H[0-9]+-QH[0-9]+-NORD"
+
     @classmethod
     def from_database(cls, path, first_day, last_day, seed):
         """Load inclusive local delivery dates. Share records between arms via fork()."""
@@ -100,7 +103,7 @@ class XbidMarket:
                            side, price_eur_per_mwh AS price, quantity, offer_id, source_id, count(*) AS n
                     FROM xbid_accepted_offers
                     WHERE delivery_day BETWEEN ? AND ? AND market = 'MI-XBID'
-                      AND regexp_full_match(product_code, '[0-9]{8}-H[0-9]+-QH[0-9]+-NORD')
+                      AND regexp_full_match(product_code, ?)
                     GROUP BY ALL
                 ), canonical AS (
                     SELECT *, sum(n) OVER economic_row AS raw_copies
@@ -114,7 +117,7 @@ class XbidMarket:
                        CASE WHEN occurrence = 1 THEN CAST(raw_copies AS BIGINT) ELSE 0 END AS copies
                 FROM canonical, LATERAL range(1, n+1) AS ordinals(occurrence)
                 ORDER BY product_us, event_us, price, side, offer_id, quantity, occurrence
-            """, [first, last]).fetchdf()
+            """, [first, last, cls.product_pattern]).fetchdf()
         return cls(records, first, last, int(seed))
 
     def __init__(self, records, first, last, seed):

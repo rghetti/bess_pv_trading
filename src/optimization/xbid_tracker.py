@@ -26,6 +26,8 @@ class TrackerPlan:
     terminal_cost_eur: float
     total_curtailment_mwh: float
     gross_trade_mwh: float
+    quarter_hour_signed_lots: np.ndarray | None = None
+    hourly_signed_lots: np.ndarray | None = None
 
 
 @dataclass

@@ -27,7 +27,7 @@ from bess_pv_trading.simulation.auction_step_policy import prepare_curves
 from bess_pv_trading.simulation.chronos_price_database import file_sha256
 from bess_pv_trading.simulation.continuous import _atomic_json, _configuration_fingerprint, replay_continuous_strategy
 from bess_pv_trading.simulation.continuous_inputs import _fingerprint, prepare_continuous_inputs
-from bess_pv_trading.simulation.xbid_market import LOT_MWH, XbidMarket
+from bess_pv_trading.simulation.xbid_market import LOT_MWH, QUARTERS_PER_HOUR, XbidMarket, market_phase
 from scripts.run_chronos_soh_participation import initialize_worker, stop_workers
 from scripts.run_xbid_multifarm import FARMS, batch_lock, check_coverage, pinned_price_sources, source_sha256
 from report_price_steps_xbid import audit_arm
@@ -171,9 +171,21 @@ def audit_proxy_fills(destination):
             or (fills.signed_mwh.abs() > visible_lots * LOT_MWH + 1e-9).any()
             or fills.groupby("liquidity_group_id").historical_side.nunique().gt(1).any()):
         raise ValueError("XBID fills failed lifetime, volume or mirror reconciliation")
-    price_change = fills.groupby(["cutoff_utc", "interval_id"], sort=False).price_eur_per_mwh.diff()
+    # Audit the price sweep separately for native quarters and for hourly allocations.
+    hourly = fills.get("native_hourly_row_id", pd.Series(index=fills.index, dtype=object)).notna()
+    price_change = fills.assign(hourly=hourly).groupby(["cutoff_utc", "interval_id", "hourly"],
+                                                      sort=False).price_eur_per_mwh.diff()
     if (price_change * np.sign(fills.signed_mwh)).gt(1e-9).any():
         raise ValueError("XBID fills violate best-price execution order")
+    for native_id, rows in fills[hourly].groupby("native_hourly_row_id", sort=False):
+        same = ("cutoff_utc", "product_start_utc", "price_eur_per_mwh", "signed_mwh", "liquidity_group_id")
+        start = pd.Timestamp(rows.product_start_utc.iloc[0])
+        delivery = pd.to_datetime(rows.delivery_start_utc, utc=True, format="mixed")
+        expected = pd.date_range(start, periods=QUARTERS_PER_HOUR, freq="15min")
+        if (len(rows) != QUARTERS_PER_HOUR or any(rows[key].nunique() != 1 for key in same)
+                or not pd.DatetimeIndex(delivery).sort_values().equals(expected)
+                or market_phase(pd.Timestamp(rows.cutoff_utc.iloc[0]), start) is None):
+            raise ValueError(f"Hourly XBID fill is not one complete constant-power order: {native_id}")
 
 
 def report(output, results):
