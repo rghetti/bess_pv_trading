@@ -65,6 +65,7 @@ packages in it without my explicit permission
 - Prefer reusing available code when possible, use short and concise commands rather than long and convoluted
 blocks. Always try to vectorize operations when libraries and data structures allow it.
 - We have access on this machine to 48 cores and 4 GPUs (they are shared though so check usage with htop and nvtop or similar readable to you if executing something big), so try to parallelize tasks when possible.
+- Before launching a background tmux session, list the existing sessions and check their panes and associated worker processes. Terminate sessions with no running workload, including completed sessions with dead panes or idle shells. Verify that active workloads stay running and reuse an existing session when it already runs the requested job.
 - Generate meaningful plots of relevant quantities and group them by runs/ examined starting date of the experiment. This is true for the cached data as well:
 group it by day or by a recognizable id
 - always give exaustive commit comments!
