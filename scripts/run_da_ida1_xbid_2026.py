@@ -177,6 +177,8 @@ def audit_proxy_fills(destination):
                                                       sort=False).price_eur_per_mwh.diff()
     if (price_change * np.sign(fills.signed_mwh)).gt(1e-9).any():
         raise ValueError("XBID fills violate best-price execution order")
+    if not hourly.any():
+        return
     for native_id, rows in fills[hourly].groupby("native_hourly_row_id", sort=False):
         same = ("cutoff_utc", "product_start_utc", "price_eur_per_mwh", "signed_mwh", "liquidity_group_id")
         start = pd.Timestamp(rows.product_start_utc.iloc[0])

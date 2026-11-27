@@ -29,8 +29,10 @@ ARMS = {
     "sequential_quantity": (GATES, "point", "current_auction_only"),
 }
 DEFAULT_ARMS = tuple(ARMS)
+ARMS["xbid_only"] = ([], "point", "current_auction_only")
 ARMS["stepped_da_ida1"] = (["DA", "IDA1"], "stepped", "integrated")
 LABELS = {
+    "xbid_only": "XBID only",
     "stepped": "Four auctions with DA and IDA1 steps",
     "scenario_quantity": "Four auctions with scenario-matched quantities",
     "da_only": "DA only with quantity bids",

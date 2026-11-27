@@ -181,6 +181,66 @@ def solve_imbalance_capped_dp(inputs, buys, sells, *, fee, fraction, energy_grid
         "energy_grid_points": energy_grid_points})
 
 
+def solve_soft_imbalance_dp(inputs, buys, sells, *, fee, fraction, penalty,
+                            energy_grid_points=51, hour_ladders=None, lot_bounds=None):
+    """Score forward-replayed DP policies with a hinge on the horizon's absolute imbalance."""
+    if not (0 < fraction < 1 and np.isfinite(penalty) and penalty > 0):
+        raise ValueError("A soft target requires a reduction fraction and a positive finite penalty")
+    started = perf_counter()
+
+    def solve(weight):
+        return solve_weighted_dp(inputs, buys, sells, fee=fee, weight=weight,
+                                 energy_grid_points=energy_grid_points,
+                                 hour_ladders=hour_ladders, lot_bounds=lot_bounds)
+
+    intrinsic = solve(0.)
+    reference = intrinsic.diagnostics["no_order_absolute_imbalance_mwh"]
+    target = (1 - fraction) * reference
+    baseline = _replay_plan(inputs, np.zeros(len(inputs.grid.interval_ids), dtype=int))
+    no_order = TrackerResult("no_order", baseline, dict(
+        forecast_absolute_imbalance_mwh=reference, projected_xbid_cash_eur=0.,
+        within_no_order_imbalance_envelope=True, forward_path_feasible=True))
+    candidates = [(0., no_order), (0., intrinsic)]
+    calls = 1
+    if intrinsic.diagnostics["forecast_absolute_imbalance_mwh"] > target + 1e-8:
+        endpoint = solve(penalty)
+        calls += 1
+        candidates.append((penalty, endpoint))
+        if endpoint.diagnostics["forecast_absolute_imbalance_mwh"] < target:
+            # Explore both sides of the hinge. Discrete lots need not trace a convex frontier.
+            lower, upper = 0., penalty
+            for _ in range(5):
+                weight = (lower + upper) / 2
+                candidate = solve(weight)
+                calls += 1
+                candidates.append((weight, candidate))
+                if candidate.diagnostics["forecast_absolute_imbalance_mwh"] <= target:
+                    upper = weight
+                else:
+                    lower = weight
+
+    def economics(candidate):
+        info = candidate.diagnostics
+        net = _objective(inputs, candidate.plan, info["projected_xbid_cash_eur"], fee)
+        miss = max(0., info["forecast_absolute_imbalance_mwh"] - target)
+        return net, miss
+
+    def score(item):
+        candidate = item[1]
+        net, miss = economics(candidate)
+        return net - penalty * miss, -candidate.plan.gross_trade_mwh
+
+    weight, chosen = max(candidates, key=score)
+    net, miss = economics(chosen)
+    return TrackerResult("rolling_intrinsic_soft_imbalance", chosen.plan, {
+        **chosen.diagnostics, "runtime_seconds": perf_counter() - started, "energy_grid_points": energy_grid_points,
+        "no_order_absolute_imbalance_mwh": reference, "soft_target_imbalance_mwh": target,
+        "soft_target_miss_mwh": miss, "soft_target_penalty_eur": penalty * miss,
+        "soft_penalty_eur_per_mwh": penalty, "net_plan_value_eur": net,
+        "soft_objective_eur": net - penalty * miss, "planning_xbid_fee_eur_per_mwh": fee,
+        "multiplier_search_eur_per_mwh": weight, "multiplier_search_solves": calls})
+
+
 class MatchedDPControl(XbidControl):
     """Price and book the DP's separate market orders against one frozen snapshot."""
 
@@ -267,7 +327,15 @@ class MatchedDPControl(XbidControl):
         weight = settings["weight"]
         requirement = settings.get("required_reduction_fraction")
         energy_grid_points = settings.get("energy_grid_points", 51)
-        if requirement is None:
+        soft = settings.get("soft_imbalance_target")
+        if soft is not None:
+            if requirement is not None or settings.get("solver") == "milp":
+                raise ValueError("Select exactly one imbalance policy for the DP")
+            fee += settings["xbid_surcharge_eur_per_mwh"]
+            result = solve_soft_imbalance_dp(inputs, buys, sells, fee=fee, fraction=soft["fraction"],
+                penalty=soft["penalty_eur_per_mwh"], energy_grid_points=energy_grid_points,
+                hour_ladders=hourly, lot_bounds=(lower, upper))
+        elif requirement is None:
             result = solve_weighted_dp(inputs, buys, sells, fee=fee, weight=weight,
                                        energy_grid_points=energy_grid_points, hour_ladders=hourly, lot_bounds=(lower, upper))
         else:
@@ -442,7 +510,7 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prep
         summary["cutoffs_with_forecast_imbalance"] = int(decisions.no_order_absolute_imbalance_mwh.gt(1e-8).sum())
         summary["cutoffs_reducing_forecast_imbalance"] = int((decisions.no_order_absolute_imbalance_mwh
                                                           - decisions.forecast_absolute_imbalance_mwh).gt(1e-8).sum())
-        if "required_reduction_fraction" in settings:
+        if settings.get("required_reduction_fraction") is not None:
             cap = decisions.no_order_absolute_imbalance_mwh * (1 - settings["required_reduction_fraction"])
             meets_cap = decisions.forecast_absolute_imbalance_mwh.le(cap + 1e-8)
             if (not np.allclose(decisions.imbalance_cap_mwh, cap, rtol=0, atol=1e-10)
@@ -453,6 +521,15 @@ def run_policy(policy, base_config, output, receipt, *, prepared_path=None, prep
             summary.update(cutoffs_meeting_positive_imbalance_cap=int(
                     (meets_cap & decisions.no_order_absolute_imbalance_mwh.gt(1e-8)).sum()),
                 cutoffs_without_qualifying_plan=int((~meets_cap).sum()))
+        if (soft := settings.get("soft_imbalance_target")) is not None:
+            target = (1 - soft["fraction"]) * decisions.no_order_absolute_imbalance_mwh
+            miss = (decisions.forecast_absolute_imbalance_mwh - target).clip(lower=0.)
+            np.testing.assert_allclose(decisions.soft_target_imbalance_mwh, target, atol=1e-8, rtol=0)
+            np.testing.assert_allclose(decisions.soft_target_penalty_eur, soft["penalty_eur_per_mwh"] * miss,
+                                       atol=1e-8, rtol=0)
+            np.testing.assert_allclose(decisions.soft_objective_eur,
+                                       decisions.net_plan_value_eur - decisions.soft_target_penalty_eur,
+                                       atol=1e-8, rtol=0)
     print(f"{policy} audited for {len(daily)} delivery days", flush=True)
     return {"policy": label, "weight_eur_per_mwh": weight, "lookback_minutes": lookback, **summary}, daily
 

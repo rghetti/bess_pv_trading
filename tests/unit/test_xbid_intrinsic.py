@@ -49,6 +49,18 @@ def test_imbalance_cap_does_not_book_a_partial_reduction(capped_solver):
     assert result.diagnostics["forecast_absolute_imbalance_mwh"] == pytest.approx(6 * LOT_MWH)
 
 
+@pytest.mark.parametrize("price,lots", [(90., -1), (110., 0)])
+def test_soft_target_values_a_partial_hedge_at_its_incremental_cost(monkeypatch, price, lots):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+    from run_xbid_imbalance_dp_pilot import solve_soft_imbalance_dp
+
+    case = _unit_battery([0.], [6 * LOT_MWH])
+    result = solve_soft_imbalance_dp(case, [[(price, 1)]], [[]], fee=.10, fraction=1/3, penalty=100.)
+    np.testing.assert_array_equal(result.plan.signed_lots, [lots])
+    assert result.diagnostics["soft_target_penalty_eur"] == pytest.approx(100 * (2 + lots) * LOT_MWH)
+    assert result.diagnostics["net_plan_value_eur"] == pytest.approx(lots * (price + .10) * LOT_MWH)
+
+
 def test_intrinsic_uses_visible_depth_beyond_two_hours_and_charges_each_side():
     # Ten delivery quarters separate the cheap purchase and the profitable sale.
     case = _unit_battery([0.] * 11, [0.] * 11)
